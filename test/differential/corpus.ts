@@ -424,7 +424,7 @@ export const corpus: CorpusCase[] = [
       (t.extensions.extendedKeyUsage = { usages: ['serverAuth', '1.3.6.1.4.1.99999999999999'] }),
     'EKU OID with a 15-digit number': (t) =>
       (t.extensions.extendedKeyUsage = { usages: ['serverAuth', '1.3.6.1.4.1.562949953421312'] }),
-    // asn1js 4.0.0 encodes a second number under 2 from 2^53 - 80 as an empty OID
+    // asn1js 4.0.0 encoded a second number under 2 from 2^53 - 80 as an empty OID
     'EKU OID with a 15-digit second number under 2': (t) =>
       (t.extensions.extendedKeyUsage = { usages: ['serverAuth', '2.999999999999999.1'] }),
     'EKU OID with a 16-digit second number under 2': (t) =>
