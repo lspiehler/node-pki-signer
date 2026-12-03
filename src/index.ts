@@ -1,5 +1,5 @@
 export { allowlisted } from './allowlist.ts';
-export { caSignCSR, verifyCSR, type NativeSettings } from './ca-sign-csr.ts';
+export { caSignCSR, csrPublicKeyInfo, verifyCSR, type NativeSettings } from './ca-sign-csr.ts';
 export { SignerError, UnsupportedError } from './errors.ts';
 export {
   signFinalCertificate,
