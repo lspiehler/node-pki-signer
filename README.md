@@ -46,6 +46,10 @@ What falls back:
 
 A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token or KMS key that isn't the CA's, a CSR whose signature doesn't verify, a subject OpenSSL would refuse) doesn't fall back, because OpenSSL refuses it too. Fallback reasons never contain keys, passphrases, PINs or CSRs. Requests that fall back get node-openssl-cert2's old subject and date behaviour (ADR 0002).
 
+### Permanent identifier SANs
+
+`extensions.SANs.permanentIdentifier: ['<value>', …]` adds each value as an RFC 4043 permanent identifier: an otherName `1.3.6.1.5.5.7.8.3` whose value is `SEQUENCE { identifierValue UTF8String }` with the assigner left out (device enrollment uses the device's serial number). Values are trimmed and encoded as UTF-8 once, as node-openssl-cert2 writes them (since 0.7.41), unlike `msUPN` otherNames, which keep OpenSSL's re-encoding. An empty value is refused. Like every SAN type, they come in the order of the `SANs` keys (since 0.4.3).
+
 ### Final certificates for CT precertificates
 
 `signFinalCertificate` builds the final certificate for a precertificate the CA signed. It takes the precertificate, the CT logs' SCT list and the CA's key, and returns the precertificate's TBS with the poison extension replaced by the SCT list, every other byte copied, signed again (ADR 0006). The serial and dates stay the precertificate's, so the embedded SCTs verify.
@@ -84,3 +88,5 @@ try {
   }
 }
 ```
+
+`csrPublicKeyInfo(pem)` checks the self-signature the same way and returns the CSR's SubjectPublicKeyInfo as DER bytes (a `Uint8Array`), exactly as the request holds them, for a caller that compares the requester's key with another, such as an attested key (since 0.4.3). It rejects as `verifyCSR` does.
