@@ -90,6 +90,8 @@ const id_on_permanentIdentifier = '1.3.6.1.5.5.7.8.3';
 
 function permanentIdentifier(text: string): GeneralName {
   if (text === '') throw new SignerError(step, 'SANs permanentIdentifier values must not be empty');
+  // asn1js can't encode a lone surrogate; OpenSSL writes U+FFFD
+  if (!text.isWellFormed()) throw new UnsupportedError(step, 'SANs permanentIdentifier with a lone surrogate');
   const value = new asn1js.Sequence({ value: [new asn1js.Utf8String({ value: text })] }).toBER();
   return new GeneralName({ otherName: new OtherName({ typeId: id_on_permanentIdentifier, value }) });
 }

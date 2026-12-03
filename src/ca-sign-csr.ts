@@ -110,14 +110,20 @@ export async function verifyCSR(pem: string): Promise<void> {
  * verifyCSR does, or with a SignerError at 'read CSR public key'. Errors never quote the CSR.
  */
 export async function csrPublicKeyInfo(pem: string): Promise<Uint8Array> {
-  await parseCSR(pem);
+  const info = await parseCSR(pem);
   const step = 'read CSR public key';
   const der = pemToDER(pem, '(?:NEW )?CERTIFICATE REQUEST', step);
   // CertificationRequest { certificationRequestInfo { version, subject, subjectPKInfo, attributes }, ... }
-  const [info] = readChildren(der, readTlv(der, 0, der.length, step), step);
-  const spki = info ? readChildren(der, info, step)[2] : undefined;
+  const [request] = readChildren(der, readTlv(der, 0, der.length, step), step);
+  const spki = request ? readChildren(der, request, step)[2] : undefined;
   if (!spki) throw new SignerError(step, 'no subject public key info');
-  return der.slice(spki.start, spki.end);
+  const bytes = der.slice(spki.start, spki.end);
+  // the signature was checked with the key as @peculiar re-encodes it; bytes that differ from that (BER lengths,
+  // unused bits, trailing fields) could be another key, so only the verified encoding is returned
+  if (!equal(bytes, AsnConvert.serialize(info.subjectPKInfo))) {
+    throw new SignerError(step, 'the subject public key info is not DER');
+  }
+  return bytes;
 }
 
 // the issuer's subject, which must re-encode to its exact bytes, and its key identifier

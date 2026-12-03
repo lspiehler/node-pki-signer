@@ -1,7 +1,9 @@
 // The native signer on its own: what the differential harness can't show, because it pins TZ=UTC and
 // only compares certificates both paths issue.
 import assert from 'node:assert/strict';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, generateKeyPair, sign } from 'node:crypto';
+import { promisify } from 'node:util';
+import { encodeTlv, readChildren, readTlv } from './der.ts';
 import { before, describe, test } from 'node:test';
 import { caKeySpecs, createCA, createCSR, type IssuingCA } from '../test/differential/fixtures.ts';
 import { CertificationRequest } from '@peculiar/asn1-csr';
@@ -218,6 +220,13 @@ describe('caSignCSR', () => {
     assert.match(text, /othername: Permanent Identifier:<unsupported>, othername: Permanent Identifier:<unsupported>/);
   });
 
+  test('leaves a permanent identifier with a lone surrogate to OpenSSL', async () => {
+    await assert.rejects(
+      caSignCSR(params({ extensions: { SANs: { permanentIdentifier: ['\ud800abc'] } } })),
+      failsAt('build extensions', UnsupportedError),
+    );
+  });
+
   test('refuses an empty permanent identifier, as node-openssl-cert2 does', async () => {
     await assert.rejects(
       caSignCSR(params({ extensions: { SANs: { permanentIdentifier: ['  '] } } })),
@@ -300,6 +309,45 @@ describe('csrPublicKeyInfo', () => {
   test('reads CSRs with version 2 (ADR 0005)', async () => {
     const csr = await readFile(new URL('../test/corpus/csr-version-2-meraki.pem', import.meta.url), 'utf8');
     assert.deepEqual(Buffer.from(await csrPublicKeyInfo(csr)), await pubkeyDER(csr));
+  });
+
+  // an RSA CSR (empty subject, no attributes) whose public key info `mutate` changed, signed so the signature verifies
+  async function resignedWith(mutate: (spki: Uint8Array) => Uint8Array): Promise<string> {
+    const { publicKey, privateKey } = await promisify(generateKeyPair)('rsa', { modulusLength: 2048 });
+    const spki = new Uint8Array(publicKey.export({ type: 'spki', format: 'der' }));
+    const cri = encodeTlv(0x30, Uint8Array.of(2, 1, 0), Uint8Array.of(0x30, 0), mutate(spki), Uint8Array.of(0xa0, 0));
+    // sha256WithRSAEncryption
+    const algorithm = Buffer.from('300d06092a864886f70d01010b0500', 'hex');
+    const signature = sign('sha256', cri, privateKey);
+    const csr = encodeTlv(0x30, cri, algorithm, encodeTlv(0x03, Uint8Array.of(0), signature));
+    const body = (
+      Buffer.from(csr)
+        .toString('base64')
+        .match(/.{1,64}/g) ?? []
+    ).join('\n');
+    return `-----BEGIN CERTIFICATE REQUEST-----\n${body}\n-----END CERTIFICATE REQUEST-----\n`;
+  }
+
+  test('refuses a public key info whose bytes are not the DER the signature was checked with', async () => {
+    const readFails = (err: unknown) => err instanceof SignerError && err.step === 'read CSR public key';
+    // the key BIT STRING says 1 bit is unused: @peculiar verifies with 0, so the raw bytes would be another key
+    const unusedBits = await resignedWith((spki) => {
+      const tlv = readTlv(spki, 0, spki.length, 'test');
+      const key = readChildren(spki, tlv, 'test')[1]!;
+      const copy = spki.slice();
+      copy[key.contentStart] = 1;
+      return copy;
+    });
+    await verifyCSR(unusedBits);
+    await assert.rejects(csrPublicKeyInfo(unusedBits), readFails);
+    // a non-minimal length (BER), which OpenSSL accepts and re-encodes
+    const berLength = await resignedWith((spki) => {
+      const tlv = readTlv(spki, 0, spki.length, 'test');
+      const length = tlv.end - tlv.contentStart;
+      return Uint8Array.of(0x30, 0x83, 0, length >> 8, length & 0xff, ...spki.slice(tlv.contentStart));
+    });
+    await verifyCSR(berLength);
+    await assert.rejects(csrPublicKeyInfo(berLength), readFails);
   });
 
   test('refuses a CSR whose signature does not verify, and what is not a CSR', async () => {

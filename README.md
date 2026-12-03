@@ -89,4 +89,4 @@ try {
 }
 ```
 
-`csrPublicKeyInfo(pem)` checks the self-signature the same way and returns the CSR's SubjectPublicKeyInfo as DER bytes (a `Uint8Array`), exactly as the request holds them, for a caller that compares the requester's key with another, such as an attested key (since 0.4.3). It rejects as `verifyCSR` does.
+`csrPublicKeyInfo(pem)` checks the self-signature the same way and returns the CSR's SubjectPublicKeyInfo as DER bytes (a `Uint8Array`), exactly as the request holds them, for a caller that compares the requester's key with another, such as an attested key (since 0.4.3). It rejects as `verifyCSR` does, and with a `SignerError` at step `read CSR public key` when the key's bytes aren't the DER the signature was checked with (a BER length, unused bits, extra fields), since those bytes could stand for another key.
