@@ -39,15 +39,8 @@ const step = 'build extensions';
 // X.660: under 0 and 1 the second number is below 40
 const oidPattern = /^([01]\.([0-9]|[1-3][0-9])|2\.(0|[1-9][0-9]*))(\.(0|[1-9][0-9]*))*$/;
 
-// asn1js 4.0.0 adds 80 to the second number under 2 as a JavaScript number, so from 2^53 - 80 it encodes an empty
-// OID; OIDs with a second number of 16 digits or more under 2 (10^15 is below 2^53 - 80) go to OpenSSL.
-// docs/upstream-issues.md says when this can go
-function isOID(value: string, what: string): boolean {
-  if (!oidPattern.test(value)) return false;
-  if (/^2\.[0-9]{16}/.test(value))
-    throw new UnsupportedError(step, `${what} with a second number of 16 digits or more`);
-  return true;
-}
+// asn1js encodes an OID that breaks X.660 as an empty OID without throwing (docs/upstream-issues.md)
+const isOID = (value: string): boolean => oidPattern.test(value);
 
 const printable = /^[A-Za-z0-9 '()+,\-./:=?]*$/;
 
@@ -126,7 +119,7 @@ function extendedKeyUsage(value: unknown): Extension | undefined {
   if (!eku) return undefined;
   const oids = eku.usages.map((usage) => {
     if (typeof usage === 'string' && Object.hasOwn(extendedKeyUsages, usage)) return extendedKeyUsages[usage] ?? '';
-    if (typeof usage === 'string' && isOID(usage, 'extendedKeyUsage')) return usage;
+    if (typeof usage === 'string' && isOID(usage)) return usage;
     throw new SignerError(step, `invalid extendedKeyUsage ${String(usage)}`);
   });
   return extension(id_ce_extKeyUsage, eku.critical, der(new ExtendedKeyUsage(oids)));
@@ -199,7 +192,7 @@ function policies(value: unknown): Extension | undefined {
   for (const policy of list(value, 'policies')) {
     const { policyIdentifier, CPS, userNotice } = (policy ?? {}) as Record<string, unknown>;
     if (!policyIdentifier) continue;
-    if (typeof policyIdentifier !== 'string' || !isOID(policyIdentifier, 'policy identifier')) {
+    if (typeof policyIdentifier !== 'string' || !isOID(policyIdentifier)) {
       throw new UnsupportedError(step, `policy identifier ${JSON.stringify(policyIdentifier)}`);
     }
     if (userNotice) throw new UnsupportedError(step, 'policy user notices');
@@ -242,7 +235,7 @@ function customOID(value: unknown): Extension {
     throw new SignerError(step, 'customOIDs need an OID and a value');
   }
   const oid = OID.trim();
-  if (!isOID(oid, 'customOIDs OID')) throw new UnsupportedError(step, `customOIDs OID ${oid}`);
+  if (!isOID(oid)) throw new UnsupportedError(step, `customOIDs OID ${oid}`);
   const match = /^(critical\s*,\s*)?(DER|ASN1):(.*)$/s.exec(setting.trim());
   if (!match) throw new UnsupportedError(step, `customOIDs value for ${oid}`);
   const [, critical, form, rest = ''] = match;
@@ -271,17 +264,13 @@ function generalName(type: string, value: unknown): GeneralName {
       if (trimmed.includes('.') && trimmed.includes(':')) throw new UnsupportedError(step, 'IPv4-mapped IPv6 SANs');
       return new GeneralName({ iPAddress: trimmed });
     case 'RID':
-      if (!isOID(trimmed, 'SANs RID')) throw new UnsupportedError(step, `SANs RID ${trimmed}`);
+      if (!isOID(trimmed)) throw new UnsupportedError(step, `SANs RID ${trimmed}`);
       return new GeneralName({ registeredID: trimmed });
     case 'otherName': {
       // <OID or short name>;UTF8:<text>
       const match = /^([^;]+);(UTF8|UTF8String):(.*)$/s.exec(trimmed);
       const name = match?.[1]?.trim() ?? '';
-      const typeId = Object.hasOwn(otherNameTypes, name)
-        ? otherNameTypes[name]
-        : isOID(name, 'SANs otherName')
-          ? name
-          : undefined;
+      const typeId = Object.hasOwn(otherNameTypes, name) ? otherNameTypes[name] : isOID(name) ? name : undefined;
       const text = match?.[3] ?? '';
       if (!typeId) throw new UnsupportedError(step, 'this SANs otherName form');
       // OpenSSL reads the text's UTF-8 bytes as Latin-1 and encodes those characters as UTF-8 again

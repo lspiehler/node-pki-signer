@@ -41,9 +41,6 @@ const referenceRejects = new Set<string>([
 // reference's certificate, and shadow mode reports them as unsupported
 const fallsBack = new Set<string>([
   'template with hash SHA256',
-  // a second number of 16 digits or more under 2, which asn1js 4.0.0 encodes as an empty OID
-  'template with EKU OID with a 16-digit second number under 2',
-  'template policy OID with a 2^53 - 80 second number under 2',
   // values asn1js or @peculiar/asn1-x509 can't encode
   'pathlen 2^53',
   'startdate 1940',
