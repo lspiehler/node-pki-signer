@@ -58,3 +58,47 @@ export function encodeTlv(tag: number, ...content: Uint8Array[]): Uint8Array {
   }
   return new Uint8Array(Buffer.concat([Buffer.from([tag, ...length]), body]));
 }
+
+/**
+ * An OBJECT IDENTIFIER's content as dotted text, whatever the TLV's tag (a registeredID is [8] IMPLICIT). Refused
+ * unless minimally encoded and complete, as OpenSSL refuses it. Linear in the length: each arc's 7-bit groups become
+ * one number at its end, since growing a BigInt byte by byte is quadratic in a long arc.
+ */
+export function readOid(der: Uint8Array, tlv: Tlv, step: string): string {
+  const content = der.subarray(tlv.contentStart, tlv.end);
+  const last = content.at(-1);
+  if (last === undefined || last & 0x80) throw new SignerError(step, 'invalid OBJECT IDENTIFIER');
+  const arcs: bigint[] = [];
+  let groups: string[] = [];
+  content.forEach((byte, i) => {
+    // a leading 0x80 would pad a subidentifier, which DER forbids
+    if (byte === 0x80 && (i === 0 || !((content[i - 1] ?? 0) & 0x80))) {
+      throw new SignerError(step, 'invalid OBJECT IDENTIFIER');
+    }
+    groups.push((byte & 0x7f).toString(2).padStart(7, '0'));
+    if (byte & 0x80) return;
+    const value = BigInt(`0b${groups.join('')}`);
+    groups = [];
+    if (arcs.length === 0) {
+      const first = value < 40n ? 0n : value < 80n ? 1n : 2n;
+      arcs.push(first, value - first * 40n);
+    } else {
+      arcs.push(value);
+    }
+  });
+  return arcs.join('.');
+}
+
+/** A two's complement INTEGER's value from its content octets. */
+export function integerValue(content: Uint8Array): bigint {
+  const unsigned = BigInt(`0x${Buffer.from(content).toString('hex') || '0'}`);
+  return (content[0] ?? 0) & 0x80 ? unsigned - (1n << BigInt(content.length * 8)) : unsigned;
+}
+
+/** Whether an INTEGER's content is DER: not empty, and no leading byte that only repeats the sign. */
+export function isMinimalInteger(content: Uint8Array): boolean {
+  const [first, second] = content;
+  if (first === undefined) return false;
+  if (second === undefined) return true;
+  return (first !== 0x00 && first !== 0xff) || ((first ^ second) & 0x80) !== 0;
+}

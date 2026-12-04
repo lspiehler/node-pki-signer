@@ -1,6 +1,6 @@
 {
   "name": "node-pki-signer",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Fast in-process X.509 signing for PKIaaS.io and IoT HSM: software keys, PKCS#11, Google Cloud KMS, post-quantum, with OpenSSL fallback",
   "type": "module",
   "exports": {
@@ -15,11 +15,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint src test",
-    "format": "prettier --write src test",
-    "format:check": "prettier --check src test",
+    "lint": "eslint src test scripts",
+    "format": "prettier --write src test scripts",
+    "format:check": "prettier --check src test scripts",
     "test": "node --test \"src/**/*.test.ts\" \"test/**/*.test.ts\"",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "openssl-objects": "node scripts/openssl-objects.ts && prettier --write src/openssl-objects.ts"
   },
   "engines": {
     "node": ">=24.11"
@@ -46,7 +47,7 @@
     "@peculiar/asn1-schema": "3.0.0",
     "@peculiar/asn1-x509": "3.0.0",
     "asn1js": "4.1.0",
-    "node-openssl-cert2": "0.7.41"
+    "node-openssl-cert2": "0.7.42"
   },
   "peerDependencies": {
     "@google-cloud/kms": "^6.2.1",

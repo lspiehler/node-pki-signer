@@ -56,6 +56,11 @@ const attributes: Record<string, AttributeSpec> = {
   unstructuredAddress: { oid: '1.2.840.113549.1.9.8', type: 'utf8String' },
 };
 
+const namesByOid = new Map(Object.entries(attributes).map(([name, spec]) => [spec.oid, name]));
+
+/** node-openssl-cert2's name for a subject attribute (`commonName`), or undefined for one it has no name for. */
+export const subjectAttributeName = (oid: string): string | undefined => namesByOid.get(oid);
+
 const printable = /^[A-Za-z0-9 '()+,\-./:=?]*$/;
 // eslint-disable-next-line no-control-regex
 const ia5 = /^[\x00-\x7f]*$/;
