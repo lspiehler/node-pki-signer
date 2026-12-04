@@ -90,3 +90,18 @@ try {
 ```
 
 `csrPublicKeyInfo(pem)` checks the self-signature the same way and returns the CSR's SubjectPublicKeyInfo as DER bytes (a `Uint8Array`), exactly as the request holds them, for a caller that compares the requester's key with another, such as an attested key (since 0.4.3). It rejects as `verifyCSR` does, and with a `SignerError` at step `read CSR public key` when the key's bytes aren't the DER the signature was checked with (a BER length, unused bits, extra fields), since those bytes could stand for another key.
+
+### Parsing certificates and CSRs
+
+`parseCertificate(pem)` and `parseCSR(pem)` return what node-openssl-cert2's `x509.parse` and `csr.parse` return in `data` (0.7.41: `extensions`, `subject`, `subjectList`, `attributes`, `unrecognized`), without an `openssl` process (since 0.5.0, ADR 0007). They are synchronous. Extensions node-openssl-cert2 doesn't return come back in `unrecognized.extensions` as `{oid, critical, der}`, the value's DER in hex. `parseCSR` doesn't check the CSR's signature; `verifyCSR` does.
+
+```js
+const { parseCSR, SignerError } = require('node-pki-signer');
+
+try {
+  const { extensions, subject, attributes, unrecognized } = parseCSR(csr);
+} catch (err) {
+  // SignerError: err.step is 'parse CSR' ('parse certificate' for parseCertificate): no PEM of that kind, or DER
+  // that can't be read
+}
+```

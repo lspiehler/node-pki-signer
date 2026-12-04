@@ -9,6 +9,17 @@ export {
 } from './final-certificate.ts';
 export { createKmsClient, kmsKey, type KmsClient } from './kms-key.ts';
 export { opensslKey, type OpenSSLKeySource } from './openssl-key.ts';
+export {
+  parseCertificate,
+  parseCSR,
+  type ParsedAttributes,
+  type ParsedExtensions,
+  type ParsedName,
+  type ParseResult,
+  type Unrecognized,
+  type UnrecognizedExtension,
+  type UnrecognizedSAN,
+} from './parse.ts';
 export type { Pkcs11KeyRef, SignOptions, SignParams, SignResult } from './options.ts';
 export { Pkcs11Sessions } from './pkcs11-key.ts';
 export { shadowCASignCSR, type IssuedSignature, type ShadowResult } from './shadow.ts';

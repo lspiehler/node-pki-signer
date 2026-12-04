@@ -18,6 +18,8 @@ declare module 'node-openssl-cert2' {
         params: { csr: string; options: object; ca: string; key: string; password?: string; pkcs11?: unknown },
         callback: Callback<CASignCSRResult | false>,
       ): void;
+      // the certificate's `data` in the same shape as csr.parse
+      parse(params: { cert: string }, callback: Callback<{ data: Record<string, unknown> } | undefined>): void;
     };
     csr: {
       parse(params: { csr: string; verify: boolean }, callback: Callback<{ data: Record<string, unknown> }>): void;
@@ -25,4 +27,10 @@ declare module 'node-openssl-cert2' {
   }
 
   export = NodeOpenSSL;
+}
+
+// OpenSSL long name -> short name (from OpenSSL 3.3's objects.txt), which node-openssl-cert2 uses for EKU names
+declare module 'node-openssl-cert2/lib/x509/nameMappings.js' {
+  const nameMappings: Record<string, string>;
+  export = nameMappings;
 }
