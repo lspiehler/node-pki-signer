@@ -315,6 +315,21 @@ export const corpus: CorpusCase[] = [
     name: 'admin override SANs with a non-ASCII UPN',
     process: { requestoptions: { extensions: { SANs: { otherName: ['msUPN;UTF8:josé😊@例え.example'] } } } },
   }),
+  // device enrollment: RFC 4043 permanent identifiers beside other SANs, padded and non-ASCII (UTF-8 once)
+  corpusCase({
+    name: 'admin override SANs with permanent identifiers',
+    process: {
+      requestoptions: {
+        extensions: {
+          SANs: {
+            DNS: ['device.example.com'],
+            permanentIdentifier: ['C02XK0ABJG5J', '  josé😊 例え  ', 'a,b:c;d $ENV::HOME #x "q\''],
+            otherName: ['msUPN;UTF8:user@example.com'],
+          },
+        },
+      },
+    },
+  }),
   // subject values that reach -subj unescaped: admins and templates can set any value
   ...Object.entries({
     slash: 'Ops/Infra',

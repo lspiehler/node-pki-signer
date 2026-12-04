@@ -84,6 +84,18 @@ const tlsFeatures: Record<string, number> = { status_request: 5 };
 // otherName types by OpenSSL short name
 const otherNameTypes: Record<string, string> = { msUPN: '1.3.6.1.4.1.311.20.2.3' };
 
+// RFC 4043 permanent identifier, as node-openssl-cert2 writes SANs.permanentIdentifier: SEQUENCE { identifierValue
+// UTF8String } with the assigner left out, the value trimmed and encoded as UTF-8 once (unlike msUPN's)
+const id_on_permanentIdentifier = '1.3.6.1.5.5.7.8.3';
+
+function permanentIdentifier(text: string): GeneralName {
+  if (text === '') throw new SignerError(step, 'SANs permanentIdentifier values must not be empty');
+  // asn1js can't encode a lone surrogate; OpenSSL writes U+FFFD
+  if (!text.isWellFormed()) throw new UnsupportedError(step, 'SANs permanentIdentifier with a lone surrogate');
+  const value = new asn1js.Sequence({ value: [new asn1js.Utf8String({ value: text })] }).toBER();
+  return new GeneralName({ otherName: new OtherName({ typeId: id_on_permanentIdentifier, value }) });
+}
+
 const der = (value: object) => AsnConvert.serialize(value);
 
 function extension(extnID: string, critical: unknown, value: ArrayBuffer): Extension {
@@ -278,6 +290,8 @@ function generalName(type: string, value: unknown): GeneralName {
         otherName: new OtherName({ typeId, value: new asn1js.Utf8String({ value: ia5(text) }).toBER() }),
       });
     }
+    case 'permanentIdentifier':
+      return permanentIdentifier(trimmed);
     case 'dirName':
       throw new UnsupportedError(step, 'SANs dirName');
     default:

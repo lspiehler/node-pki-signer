@@ -20,6 +20,7 @@ import { X509Certificate, createHash, createPublicKey, randomBytes, verify, type
 import { promisify } from 'node:util';
 import { algorithmIdentifier, verifyHash } from './algorithms.ts';
 import { SignerError, UnsupportedError } from './errors.ts';
+import { readChildren, readTlv } from './der.ts';
 import { buildExtensions } from './extensions.ts';
 import { selectKey, type KeySettings } from './keys.ts';
 import type { SignParams, SignResult } from './options.ts';
@@ -101,6 +102,28 @@ async function parseCSR(pem: string) {
  */
 export async function verifyCSR(pem: string): Promise<void> {
   await parseCSR(pem);
+}
+
+/**
+ * The CSR's SubjectPublicKeyInfo, as DER bytes exactly as the request holds them, after its self-signature is checked
+ * as verifyCSR checks it, so the key is one the requester holds (e.g. to compare with an attested key). Rejects as
+ * verifyCSR does, or with a SignerError at 'read CSR public key'. Errors never quote the CSR.
+ */
+export async function csrPublicKeyInfo(pem: string): Promise<Uint8Array> {
+  const info = await parseCSR(pem);
+  const step = 'read CSR public key';
+  const der = pemToDER(pem, '(?:NEW )?CERTIFICATE REQUEST', step);
+  // CertificationRequest { certificationRequestInfo { version, subject, subjectPKInfo, attributes }, ... }
+  const [request] = readChildren(der, readTlv(der, 0, der.length, step), step);
+  const spki = request ? readChildren(der, request, step)[2] : undefined;
+  if (!spki) throw new SignerError(step, 'no subject public key info');
+  const bytes = der.slice(spki.start, spki.end);
+  // the signature was checked with the key as @peculiar re-encodes it; bytes that differ from that (BER lengths,
+  // unused bits, trailing fields) could be another key, so only the verified encoding is returned
+  if (!equal(bytes, AsnConvert.serialize(info.subjectPKInfo))) {
+    throw new SignerError(step, 'the subject public key info is not DER');
+  }
+  return bytes;
 }
 
 // the issuer's subject, which must re-encode to its exact bytes, and its key identifier

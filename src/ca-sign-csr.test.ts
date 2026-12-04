@@ -1,14 +1,25 @@
 // The native signer on its own: what the differential harness can't show, because it pins TZ=UTC and
 // only compares certificates both paths issue.
 import assert from 'node:assert/strict';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, generateKeyPair, sign } from 'node:crypto';
+import { promisify } from 'node:util';
+import { encodeTlv, readChildren, readTlv } from './der.ts';
 import { before, describe, test } from 'node:test';
 import { caKeySpecs, createCA, createCSR, type IssuingCA } from '../test/differential/fixtures.ts';
 import { CertificationRequest } from '@peculiar/asn1-csr';
 import { AsnConvert } from '@peculiar/asn1-schema';
-import { AlgorithmIdentifier } from '@peculiar/asn1-x509';
+import { AlgorithmIdentifier, Certificate, id_ce_subjectAltName } from '@peculiar/asn1-x509';
 import { readFile } from 'node:fs/promises';
-import { caSignCSR, opensslKey, SignerError, UnsupportedError, verifyCSR, type SignParams } from './index.ts';
+import { openssl } from '../test/differential/openssl.ts';
+import {
+  caSignCSR,
+  csrPublicKeyInfo,
+  opensslKey,
+  SignerError,
+  UnsupportedError,
+  verifyCSR,
+  type SignParams,
+} from './index.ts';
 
 // ADR 0002: validity dates must not depend on the host's time zone
 process.env.TZ = 'Asia/Tokyo';
@@ -24,6 +35,13 @@ function withBitsLeft(csr: string): string {
   der[unusedBits] = 1;
   const lines = der.toString('base64').match(/.{1,64}/g) ?? [];
   return `-----BEGIN CERTIFICATE REQUEST-----\n${lines.join('\n')}\n-----END CERTIFICATE REQUEST-----\n`;
+}
+
+// the subjectAltName extension's value (the GeneralNames DER) of a certificate, in upper-case hex
+function sanHex(pem: string): string | undefined {
+  const certificate = AsnConvert.parse(Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64'), Certificate);
+  const san = certificate.tbsCertificate.extensions?.find((e) => e.extnID === id_ce_subjectAltName);
+  return san && Buffer.from(san.extnValue.buffer).toString('hex').toUpperCase();
 }
 
 describe('caSignCSR', () => {
@@ -180,6 +198,45 @@ describe('caSignCSR', () => {
       failsAt('load CA key', UnsupportedError),
     );
   });
+
+  // the bytes OpenSSL 3.5 signs from node-openssl-cert2's SANs.permanentIdentifier: dNSName example.com, then otherName
+  // 1.3.6.1.5.5.7.8.3 [0] SEQUENCE { UTF8String } (RFC 4043, no assigner) for C02XK0ABJG5J and for "josé" (trimmed,
+  // UTF-8 once), then msUPN
+  test('signs permanent identifier SANs as RFC 4043 otherNames, as OpenSSL does', async () => {
+    const SANs = {
+      DNS: ['example.com'],
+      permanentIdentifier: ['C02XK0ABJG5J', '  josé  '],
+      otherName: ['msUPN;UTF8:u@example.com'],
+    };
+    const { data } = await caSignCSR(params({ extensions: { SANs } }));
+    assert.equal(
+      sanHex(data),
+      '3061820B6578616D706C652E636F6D' +
+        'A01C06082B06010505070803A010300E0C0C433032584B3041424A47354A' +
+        'A01506082B06010505070803A00930070C056A6F73C3A9' +
+        'A01D060A2B060104018237140203A00F0C0D75406578616D706C652E636F6D',
+    );
+    const text = await openssl(['x509', '-noout', '-text'], data);
+    assert.match(text, /othername: Permanent Identifier:<unsupported>, othername: Permanent Identifier:<unsupported>/);
+  });
+
+  test('leaves a permanent identifier with a lone surrogate to OpenSSL', async () => {
+    await assert.rejects(
+      caSignCSR(params({ extensions: { SANs: { permanentIdentifier: ['\ud800abc'] } } })),
+      failsAt('build extensions', UnsupportedError),
+    );
+  });
+
+  test('refuses an empty permanent identifier, as node-openssl-cert2 does', async () => {
+    await assert.rejects(
+      caSignCSR(params({ extensions: { SANs: { permanentIdentifier: ['  '] } } })),
+      failsAt('build extensions'),
+    );
+    await assert.rejects(
+      caSignCSR(params({ extensions: { SANs: { permanentIdentifier: [42] } } })),
+      failsAt('build extensions'),
+    );
+  });
 });
 
 describe('verifyCSR', () => {
@@ -235,5 +292,71 @@ describe('verifyCSR', () => {
       '/CN=unit.example.com',
     );
     await assert.rejects(verifyCSR(pss), failsAt('verify CSR signature', UnsupportedError));
+  });
+});
+
+describe('csrPublicKeyInfo', () => {
+  const pubkeyDER = async (csr: string) =>
+    Buffer.from((await openssl(['req', '-pubkey', '-noout'], csr)).replace(/-----[^-]+-----|\s/g, ''), 'base64');
+
+  test("returns the CSR's SubjectPublicKeyInfo bytes, as OpenSSL reads them, for every CA key type", async () => {
+    for (const spec of caKeySpecs) {
+      const csr = await createCSR(spec, '/CN=unit.example.com');
+      assert.deepEqual(Buffer.from(await csrPublicKeyInfo(csr)), await pubkeyDER(csr), spec.name);
+    }
+  });
+
+  test('reads CSRs with version 2 (ADR 0005)', async () => {
+    const csr = await readFile(new URL('../test/corpus/csr-version-2-meraki.pem', import.meta.url), 'utf8');
+    assert.deepEqual(Buffer.from(await csrPublicKeyInfo(csr)), await pubkeyDER(csr));
+  });
+
+  // an RSA CSR (empty subject, no attributes) whose public key info `mutate` changed, signed so the signature verifies
+  async function resignedWith(mutate: (spki: Uint8Array) => Uint8Array): Promise<string> {
+    const { publicKey, privateKey } = await promisify(generateKeyPair)('rsa', { modulusLength: 2048 });
+    const spki = new Uint8Array(publicKey.export({ type: 'spki', format: 'der' }));
+    const cri = encodeTlv(0x30, Uint8Array.of(2, 1, 0), Uint8Array.of(0x30, 0), mutate(spki), Uint8Array.of(0xa0, 0));
+    // sha256WithRSAEncryption
+    const algorithm = Buffer.from('300d06092a864886f70d01010b0500', 'hex');
+    const signature = sign('sha256', cri, privateKey);
+    const csr = encodeTlv(0x30, cri, algorithm, encodeTlv(0x03, Uint8Array.of(0), signature));
+    const body = (
+      Buffer.from(csr)
+        .toString('base64')
+        .match(/.{1,64}/g) ?? []
+    ).join('\n');
+    return `-----BEGIN CERTIFICATE REQUEST-----\n${body}\n-----END CERTIFICATE REQUEST-----\n`;
+  }
+
+  test('refuses a public key info whose bytes are not the DER the signature was checked with', async () => {
+    const readFails = (err: unknown) => err instanceof SignerError && err.step === 'read CSR public key';
+    // the key BIT STRING says 1 bit is unused: @peculiar verifies with 0, so the raw bytes would be another key
+    const unusedBits = await resignedWith((spki) => {
+      const tlv = readTlv(spki, 0, spki.length, 'test');
+      const key = readChildren(spki, tlv, 'test')[1]!;
+      const copy = spki.slice();
+      copy[key.contentStart] = 1;
+      return copy;
+    });
+    await verifyCSR(unusedBits);
+    await assert.rejects(csrPublicKeyInfo(unusedBits), readFails);
+    // a non-minimal length (BER), which OpenSSL accepts and re-encodes
+    const berLength = await resignedWith((spki) => {
+      const tlv = readTlv(spki, 0, spki.length, 'test');
+      const length = tlv.end - tlv.contentStart;
+      return Uint8Array.of(0x30, 0x83, 0, length >> 8, length & 0xff, ...spki.slice(tlv.contentStart));
+    });
+    await verifyCSR(berLength);
+    await assert.rejects(csrPublicKeyInfo(berLength), readFails);
+  });
+
+  test('refuses a CSR whose signature does not verify, and what is not a CSR', async () => {
+    const csr = await createCSR(rsa, '/CN=unit.example.com');
+    const der = Buffer.from(csr.replace(/-----[^-]+-----|\s/g, ''), 'base64');
+    der[der.length - 1] = (der[der.length - 1] ?? 0) ^ 0xff;
+    const tampered = `-----BEGIN CERTIFICATE REQUEST-----\n${(der.toString('base64').match(/.{1,64}/g) ?? []).join('\n')}\n-----END CERTIFICATE REQUEST-----\n`;
+    const failsAt = (step: string) => (err: unknown) => err instanceof SignerError && err.step === step;
+    await assert.rejects(csrPublicKeyInfo(tampered), failsAt('verify CSR signature'));
+    await assert.rejects(csrPublicKeyInfo('not a CSR'), failsAt('parse CSR'));
   });
 });
