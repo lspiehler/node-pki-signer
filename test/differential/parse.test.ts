@@ -1,4 +1,4 @@
-// The native parser (parseCertificate, parseCSR) against node-openssl-cert2 0.7.41's x509.parse and csr.parse: every
+// The native parser (parseCertificate, parseCSR) against node-openssl-cert2 0.7.42's x509.parse and csr.parse: every
 // CSR, CA and issued certificate of the signing corpus, and certificates and CSRs built byte by byte for encodings the
 // openssl command line can't make. The results must be identical, apart from what node-openssl-cert2 never returns
 // (unrecognized.extensions) and the deliberate differences tested in src/parse.test.ts.
@@ -387,6 +387,18 @@ describe('parse: names both refuse', () => {
       assert.ok('error' in (await referenceParse('certificate', pem)), 'node-openssl-cert2 reads it');
       assert.ok('error' in nativeParse('certificate', pem), 'the native parser reads it');
     });
+  }
+});
+
+// OpenSSL can't print a CSR attribute without a value and stops; node-openssl-cert2 (since 0.7.42) refuses the CSR
+test('parse: a CSR attribute with no value, which both refuse', async () => {
+  for (const type of ['1.2.840.113549.1.9.7', '1.2.840.113549.1.9.2']) {
+    const pem = csr({ attributes: [attribute(type)] });
+    assert.ok(
+      'error' in (await referenceParse('csr', pem)),
+      `node-openssl-cert2 reads attribute ${type} with no value`,
+    );
+    assert.ok('error' in nativeParse('csr', pem), `the native parser reads attribute ${type} with no value`);
   }
 });
 
