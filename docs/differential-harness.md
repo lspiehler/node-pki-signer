@@ -13,6 +13,7 @@ For each case, with the validity dates fixed by the options:
 - **Refusals:** if the reference refuses a case, the candidate must refuse it too (`referenceRejects`).
 - **Fallbacks:** for the cases in `fallsBack`, the native signer throws `UnsupportedError`, so `createSigner` falls back to OpenSSL and issues the reference's certificate. Shadow mode must report them as `unsupported`.
 - **Intended differences (ADR 0002):** for the cases in `fullSubjects` (templates with nested subject arrays), the reference empties the subject or keeps only part of it. The candidate must issue the full subject listed there, and nothing else may differ.
+- **subjectAltName critical with an empty subject (RFC 5280 4.2.1.6):** for the cases in `sanCritical`, certificates with an empty subject and SANs, the candidate marks subjectAltName critical and node-openssl-cert2 0.7.42 doesn't. Only that flag may differ, and shadow mode must report only that extension. node-openssl-cert2's sibling fix makes the same change; the list goes once the harness pins a version with it.
 - **CSR versions (ADR 0005):** for the cases in `csrVersions`, CSRs with version 2 instead of v1, the reference refuses and the candidate must sign: with the CSR's key, verified by `openssl verify`, and matched by shadow mode.
 
 In phase 0 the candidate was the reference itself, which showed that the corpus and the comparison are deterministic. The harness's own tests check that it reports a missing extension, a changed validity and a refusal.

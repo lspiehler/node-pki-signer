@@ -562,6 +562,9 @@ export const corpus: CorpusCase[] = [
       ];
     },
     'subject empty list': (o) => (o.subject = []),
+    // node-openssl-cert2 issues `-subj /` for a null or false subject
+    'subject null': (o) => (o.subject = null),
+    'subject false': (o) => (o.subject = false),
     'subject number': (o) => (o.subject = { commonName: 'n.example.com', postalCode: 70112 }),
     'subject number in an array': (o) => (o.subject = { commonName: 'n.example.com', postalCode: [70112] }),
     'subject with a lone surrogate': (o) => (o.subject = { commonName: 'a\uD800b.example.com' }),
