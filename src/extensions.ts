@@ -299,13 +299,14 @@ function generalName(type: string, value: unknown): GeneralName {
   }
 }
 
-function subjectAltName(value: unknown): Extension | undefined {
+// RFC 5280 4.2.1.6: with an empty subject, the subjectAltName extension MUST be critical
+function subjectAltName(value: unknown, emptySubject: boolean): Extension | undefined {
   if (!value || Object.keys(value).length === 0) return undefined;
   const names = Object.entries(value as Record<string, unknown>).flatMap(([type, values]) =>
     list(values, `SANs ${type}`).map((v) => generalName(type, v)),
   );
   if (names.length === 0) throw new SignerError(step, 'SANs has no names');
-  return extension(id_ce_subjectAltName, false, der(new SubjectAlternativeName(names)));
+  return extension(id_ce_subjectAltName, emptySubject, der(new SubjectAlternativeName(names)));
 }
 
 const builders: Record<string, (value: unknown) => Extension | undefined> = {
@@ -318,13 +319,19 @@ const builders: Record<string, (value: unknown) => Extension | undefined> = {
   tlsfeature,
 };
 
-/** The extensions after SKI and AKI, in the order `openssl ca` adds them. */
-export function buildExtensions(extensions: Record<string, unknown> | null | undefined): Extension[] {
+/**
+ * The extensions after SKI and AKI, in the order `openssl ca` adds them. `emptySubject` says the certificate's
+ * subject has no RDNs, which makes subjectAltName critical (RFC 5280 4.2.1.6).
+ */
+export function buildExtensions(
+  extensions: Record<string, unknown> | null | undefined,
+  emptySubject: boolean,
+): Extension[] {
   const built: Extension[] = [];
   let san: Extension | undefined;
   for (const [key, value] of Object.entries(extensions ?? {})) {
     if (key === 'SANs') {
-      san = subjectAltName(value);
+      san = subjectAltName(value, emptySubject);
     } else if (key === 'customOIDs') {
       if (value) built.push(...list(value, 'customOIDs').map(customOID));
     } else {

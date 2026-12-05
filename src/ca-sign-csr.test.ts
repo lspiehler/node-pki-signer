@@ -37,10 +37,21 @@ function withBitsLeft(csr: string): string {
   return `-----BEGIN CERTIFICATE REQUEST-----\n${lines.join('\n')}\n-----END CERTIFICATE REQUEST-----\n`;
 }
 
+// a certificate's subject and subjectAltName extension
+function parseCertificate(pem: string) {
+  const { tbsCertificate } = AsnConvert.parse(
+    Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64'),
+    Certificate,
+  );
+  return {
+    subject: tbsCertificate.subject,
+    san: tbsCertificate.extensions?.find((e) => e.extnID === id_ce_subjectAltName),
+  };
+}
+
 // the subjectAltName extension's value (the GeneralNames DER) of a certificate, in upper-case hex
 function sanHex(pem: string): string | undefined {
-  const certificate = AsnConvert.parse(Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64'), Certificate);
-  const san = certificate.tbsCertificate.extensions?.find((e) => e.extnID === id_ce_subjectAltName);
+  const { san } = parseCertificate(pem);
   return san && Buffer.from(san.extnValue.buffer).toString('hex').toUpperCase();
 }
 
@@ -63,8 +74,15 @@ describe('caSignCSR', () => {
       return true;
     };
 
+  let emptySubjectCSR: string;
+
   before(async () => {
-    [ca, other, csr] = await Promise.all([createCA(rsa), createCA(rsa), createCSR(rsa, '/CN=unit.example.com')]);
+    [ca, other, csr, emptySubjectCSR] = await Promise.all([
+      createCA(rsa),
+      createCA(rsa),
+      createCSR(rsa, '/CN=unit.example.com'),
+      createCSR(rsa, '/'),
+    ]);
   });
 
   test('issues startdate and enddate as UTC in any time zone', async () => {
@@ -218,6 +236,36 @@ describe('caSignCSR', () => {
     );
     const text = await openssl(['x509', '-noout', '-text'], data);
     assert.match(text, /othername: Permanent Identifier:<unsupported>, othername: Permanent Identifier:<unsupported>/);
+  });
+
+  // RFC 5280 4.2.1.6: a certificate with an empty subject MUST mark subjectAltName critical. node-openssl-cert2
+  // issues `-subj /` for a null or false subject; AD CS issues templates without a subject name this way.
+  const SANs = { otherName: ['msUPN;UTF8:user@example.com'] };
+  const emptySubjects: [string, Partial<SignParams>][] = [
+    ['null', { options: { subject: null, extensions: { SANs } } }],
+    ['false', { options: { subject: false, extensions: { SANs } } }],
+    ['{}', { options: { subject: {}, extensions: { SANs } } }],
+    ['[]', { options: { subject: [], extensions: { SANs } } }],
+    ['only empty values', { options: { subject: { commonName: '' }, extensions: { SANs } } }],
+    ["the CSR's, which is empty", { options: { extensions: { SANs } } }],
+  ];
+  for (const [what, change] of emptySubjects) {
+    test(`marks subjectAltName critical with an empty subject: ${what}`, async () => {
+      const csr = what.startsWith("the CSR's") ? emptySubjectCSR : undefined;
+      const { data } = await caSignCSR({ ...params(), ...(csr ? { csr } : {}), ...change });
+      const { subject, san } = parseCertificate(data);
+      assert.equal(subject.length, 0, 'empty subject');
+      assert.equal(san?.critical, true, 'subjectAltName critical');
+      const text = await openssl(['x509', '-noout', '-text'], data);
+      assert.match(text, /X509v3 Subject Alternative Name: critical\n\s+othername: UPN:user@example\.com/);
+    });
+  }
+
+  test('keeps subjectAltName non-critical with a subject, given or from the CSR', async () => {
+    for (const signParams of [params({ extensions: { SANs } }), { ...params(), options: { extensions: { SANs } } }]) {
+      const { san } = parseCertificate((await caSignCSR(signParams)).data);
+      assert.equal(san?.critical, false);
+    }
   });
 
   test('leaves a permanent identifier with a lone surrogate to OpenSSL', async () => {

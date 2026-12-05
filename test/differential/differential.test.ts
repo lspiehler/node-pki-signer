@@ -72,6 +72,17 @@ const fullSubjects = new Map<string, string>([
   ['subject number in an array', 'postalCode=70112\nCN=n.example.com'],
 ]);
 
+// RFC 5280 4.2.1.6: with an empty subject the candidate marks subjectAltName critical. The reference
+// (node-openssl-cert2 0.7.42) still issues it non-critical; its sibling fix makes it critical exactly when the
+// subject is empty. Until the harness pins a node-openssl-cert2 with that fix, only the SAN's critical flag may
+// differ for these cases; then this list goes.
+const sanCritical = new Set<string>([
+  'CSR ACME (empty subject, SANs only)',
+  'subject empty list',
+  'subject null',
+  'subject false',
+]);
+
 const candidate: Signer = nativeSigner;
 
 describe('differential: reference against candidate', { concurrency: availableParallelism() }, () => {
@@ -117,24 +128,37 @@ describe('differential: reference against candidate', { concurrency: availablePa
         if (outcome.kind !== 'both signed') return;
       }
       assert.equal(outcome.kind, 'both signed', JSON.stringify(outcome));
-      assert.deepEqual(
-        outcome.differences.filter((d) => !(fullSubject !== undefined && d.field === 'subject')),
-        [],
-        'TBS fields differ',
-      );
-      assert.deepEqual(
-        outcome.text.filter((l) => !(fullSubject !== undefined && /^[-+]\s+Subject:/.test(l))),
-        [],
-        'openssl x509 -text differs',
-      );
+      if (sanCritical.has(c.name)) {
+        const [san, ...others] = outcome.differences;
+        assert.deepEqual(others, [], 'TBS fields differ');
+        assert.equal(san?.field, 'extension 2.5.29.17', JSON.stringify(outcome.differences));
+        // node:crypto gives no subject for an empty one
+        assert.equal(new X509Certificate(outcome.candidatePEM).subject, undefined, 'empty subject');
+        assert.deepEqual(
+          outcome.text.map((l) => l.replace(/\s+/g, ' ')),
+          ['- X509v3 Subject Alternative Name: ', '+ X509v3 Subject Alternative Name: critical'],
+          'openssl x509 -text differs',
+        );
+      } else {
+        assert.deepEqual(
+          outcome.differences.filter((d) => !(fullSubject !== undefined && d.field === 'subject')),
+          [],
+          'TBS fields differ',
+        );
+        assert.deepEqual(
+          outcome.text.filter((l) => !(fullSubject !== undefined && /^[-+]\s+Subject:/.test(l))),
+          [],
+          'openssl x509 -text differs',
+        );
+      }
       assert.deepEqual(outcome.verify, { reference: undefined, candidate: undefined }, 'openssl verify');
       // shadow mode rebuilds the reference's TBS exactly, apart from the same intended differences
       const shadow = await shadowCASignCSR(params, outcome.referencePEM);
       // and every reference certificate's signature verifies with its CA, every key type included
       assert.equal(shadow.signature, 'valid', 'shadow signature');
-      if (fullSubject !== undefined) {
+      if (fullSubject !== undefined || sanCritical.has(c.name)) {
         assert.ok(shadow.outcome === 'differ', JSON.stringify(shadow));
-        assert.deepEqual(shadow.fields, ['subject'], 'shadow');
+        assert.deepEqual(shadow.fields, [fullSubject !== undefined ? 'subject' : 'extension 2.5.29.17'], 'shadow');
       } else {
         assert.equal(shadow.outcome, 'match', JSON.stringify(shadow));
         // the native TBS is the reference certificate's TBS, byte for byte
