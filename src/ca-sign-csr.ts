@@ -261,6 +261,10 @@ export function buildTBS(
   const options = params.options;
   const invalid = findControlCharacter({ subject: options.subject, extensions: options.extensions }, 'options');
   if (invalid) throw new SignerError('build TBS', `control character in ${invalid}`);
+  // the subject is forced from the options when they have one (`-subj`); the CSR's extensions are never copied
+  const subject = Object.hasOwn(options, 'subject')
+    ? buildSubject(options.subject, options.preserveDN === true)
+    : orderSubject(info.subject, options.preserveDN === true);
   const spki = info.subjectPKInfo;
   const subjectKeyIdentifier = createHash('sha1').update(new Uint8Array(spki.subjectPublicKey)).digest();
   const extensions = [
@@ -276,7 +280,7 @@ export function buildTBS(
         AsnConvert.serialize(new AuthorityKeyIdentifier({ keyIdentifier: new KeyIdentifier(issuer.keyIdentifier) })),
       ),
     }),
-    ...buildExtensions(options.extensions),
+    ...buildExtensions(options.extensions, subject.length === 0),
   ].reduce<Extension[]>(
     // `openssl ca` adds extensions with X509V3_CTX_REPLACE: a later one with the same OID removes the earlier one
     (kept, ext) => [...kept.filter((earlier) => earlier.extnID !== ext.extnID), ext],
@@ -290,10 +294,7 @@ export function buildTBS(
       signature: algorithmIdentifier(algorithm),
       issuer: issuer.subject,
       validity: dates,
-      // the subject is forced from the options when they have one (`-subj`); the CSR's extensions are never copied
-      subject: Object.hasOwn(options, 'subject')
-        ? buildSubject(options.subject, options.preserveDN === true)
-        : orderSubject(info.subject, options.preserveDN === true),
+      subject,
       subjectPublicKeyInfo: spki,
       extensions: new Extensions(extensions),
     });

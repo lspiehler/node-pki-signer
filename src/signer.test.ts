@@ -81,6 +81,30 @@ describe('createSigner', () => {
     );
   });
 
+  // RFC 5280 4.2.1.6: node-openssl-cert2 (since 0.7.43) marks subjectAltName critical on an empty subject too, so a
+  // fallback issues the same flag as the native signer
+  test('marks subjectAltName critical on an empty subject natively and in every fallback', async () => {
+    const SANs = { otherName: ['msUPN;UTF8:user@example.com'] };
+    const runs: [string, ReturnType<typeof signer>, SignParams['options']][] = [
+      ['native', signer(), {}],
+      ['openssl', signer({ forceOpenSSL: true }), {}],
+      // unsupported natively
+      ['openssl', signer(), { hash: 'SHA256' }],
+    ];
+    for (const [signedBy, s, options] of runs) {
+      for (const [subject, critical] of [
+        [null, true],
+        [{ commonName: 'signer.example.com' }, false],
+      ] as const) {
+        const result = await s.caSignCSR(params(rsaCA, { ...options, subject, extensions: { SANs } }));
+        assert.equal(result.signedBy, signedBy);
+        const text = await openssl(['x509', '-noout', '-ext', 'subjectAltName'], result.data);
+        assert.match(text, critical ? /Subject Alternative Name: critical/ : /Subject Alternative Name: *\r?\n/);
+        assert.match(text, /othername: UPN:user@example\.com/);
+      }
+    }
+  });
+
   test('reports PKCS#11 failures without the PIN', async () => {
     const pkcs11 = { uri: 'pkcs11:object=missing;type=private', modulePath: '/nonexistent.so', pin: 'secret-pin-1234' };
     // pkcs11js can't load the module, then openssl can't either

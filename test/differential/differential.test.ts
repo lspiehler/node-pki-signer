@@ -7,6 +7,7 @@ import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import { CertificationRequest } from '@peculiar/asn1-csr';
 import { AsnConvert } from '@peculiar/asn1-schema';
+import { Certificate, Extension, id_ce_subjectAltName } from '@peculiar/asn1-x509';
 import { shadowCASignCSR } from '../../src/index.ts';
 import { opensslVerify } from './compare.ts';
 import { corpus } from './corpus.ts';
@@ -54,6 +55,9 @@ const csrVersions = new Set<string>(['CSR version 2 (Meraki MDM)', 'CSR version 
 // lists that subject as node:crypto prints it (RFC 2253 escapes). Since node-openssl-cert2 0.7.38 the
 // reference escapes `/`, `+` and `\` in -subj and csr.parse reads subjects correctly, so only nested
 // arrays are left.
+// Where the reference's subject is empty (the nested-array templates, or a non-string array element first), node-openssl-cert2 (since 0.7.43) marks
+// subjectAltName critical, as RFC 5280 4.2.1.6 requires, while the candidate issues the full subject with it
+// non-critical. That flag is the only other difference allowed: the SAN's names must be the same bytes.
 const fullSubjects = new Map<string, string>([
   // templates saved with nested arrays ([["US"]]): the reference issues the attributes before the
   // first nested one, here none
@@ -70,7 +74,17 @@ const fullSubjects = new Map<string, string>([
   // numbers are issued as text, where the reference leaves the attribute out
   ['subject number', 'postalCode=70112\nCN=n.example.com'],
   ['subject number in an array', 'postalCode=70112\nCN=n.example.com'],
+  // a non-string array element before the other attributes: the reference issues an empty subject
+  ['subject number in an array first', 'postalCode=70112\nCN=n.example.com'],
 ]);
+
+/** A certificate's subject RDN count and subjectAltName extension, read from the DER. */
+function subjectAndSAN(pem: string): { rdns: number; san: Extension | undefined } {
+  // not X509Certificate.subject: it is undefined for an empty subject in Node 24.18 and '' in 24.22
+  const { tbsCertificate } = AsnConvert.parse(new X509Certificate(pem).raw, Certificate);
+  const san = tbsCertificate.extensions?.find((e) => e.extnID === id_ce_subjectAltName);
+  return { rdns: tbsCertificate.subject.length, san };
+}
 
 const candidate: Signer = nativeSigner;
 
@@ -117,14 +131,33 @@ describe('differential: reference against candidate', { concurrency: availablePa
         if (outcome.kind !== 'both signed') return;
       }
       assert.equal(outcome.kind, 'both signed', JSON.stringify(outcome));
+      // ADR 0002 + RFC 5280 4.2.1.6: the reference's empty subject makes its SAN critical; the candidate's full
+      // subject keeps it non-critical
+      const reference = subjectAndSAN(outcome.referencePEM);
+      const referenceSAN = fullSubject !== undefined && reference.rdns === 0 ? reference.san : undefined;
+      const sanFlag = referenceSAN !== undefined;
+      if (referenceSAN) {
+        const candidateSAN = subjectAndSAN(outcome.candidatePEM).san;
+        assert.equal(referenceSAN.critical, true, 'reference subjectAltName critical');
+        assert.equal(candidateSAN?.critical, false, 'candidate subjectAltName non-critical');
+        assert.deepEqual(
+          Buffer.from(candidateSAN.extnValue.buffer),
+          Buffer.from(referenceSAN.extnValue.buffer),
+          'subjectAltName names',
+        );
+      }
+      const allowed = fullSubject === undefined ? [] : sanFlag ? ['subject', 'extension 2.5.29.17'] : ['subject'];
       assert.deepEqual(
-        outcome.differences.filter((d) => !(fullSubject !== undefined && d.field === 'subject')),
-        [],
-        'TBS fields differ',
+        outcome.differences.map((d) => d.field),
+        allowed,
+        `TBS fields differ: ${JSON.stringify(outcome.differences)}`,
       );
+      const sanText = ['- X509v3 Subject Alternative Name: critical', '+ X509v3 Subject Alternative Name: '];
       assert.deepEqual(
-        outcome.text.filter((l) => !(fullSubject !== undefined && /^[-+]\s+Subject:/.test(l))),
-        [],
+        outcome.text
+          .filter((l) => !(fullSubject !== undefined && /^[-+]\s+Subject:/.test(l)))
+          .map((l) => l.replace(/\s+/g, ' ')),
+        sanFlag ? sanText : [],
         'openssl x509 -text differs',
       );
       assert.deepEqual(outcome.verify, { reference: undefined, candidate: undefined }, 'openssl verify');
@@ -134,7 +167,7 @@ describe('differential: reference against candidate', { concurrency: availablePa
       assert.equal(shadow.signature, 'valid', 'shadow signature');
       if (fullSubject !== undefined) {
         assert.ok(shadow.outcome === 'differ', JSON.stringify(shadow));
-        assert.deepEqual(shadow.fields, ['subject'], 'shadow');
+        assert.deepEqual([...shadow.fields].sort(), [...allowed].sort(), 'shadow');
       } else {
         assert.equal(shadow.outcome, 'match', JSON.stringify(shadow));
         // the native TBS is the reference certificate's TBS, byte for byte

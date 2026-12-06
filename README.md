@@ -50,6 +50,10 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 `extensions.SANs.permanentIdentifier: ['<value>', …]` adds each value as an RFC 4043 permanent identifier: an otherName `1.3.6.1.5.5.7.8.3` whose value is `SEQUENCE { identifierValue UTF8String }` with the assigner left out (device enrollment uses the device's serial number). Values are trimmed and encoded as UTF-8 once, as node-openssl-cert2 writes them (since 0.7.41), unlike `msUPN` otherNames, which keep OpenSSL's re-encoding. An empty value is refused. Like every SAN type, they come in the order of the `SANs` keys (since 0.4.3).
 
+### Empty subjects
+
+With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without a subject or whose subject has only attributes outside the signing policy, without `preserveDN`), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, the version this release pins, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
+
 ### Final certificates for CT precertificates
 
 `signFinalCertificate` builds the final certificate for a precertificate the CA signed. It takes the precertificate, the CT logs' SCT list and the CA's key, and returns the precertificate's TBS with the poison extension replaced by the SCT list, every other byte copied, signed again (ADR 0006). The serial and dates stay the precertificate's, so the embedded SCTs verify.
