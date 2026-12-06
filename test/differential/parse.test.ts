@@ -256,6 +256,16 @@ const certificateCases: Record<string, Parameters<typeof certificate>[0]> = {
   'two subject alternative name extensions: the last counts': {
     extensions: [san(dns('first.example')), san(dns('second.example'), otherName('1.2.9', seq()))],
   },
+  // SANs.critical (node-openssl-cert2 0.7.44): the last extension's flag counts, as its names do
+  'subject alternative name, critical': {
+    extensions: [extension('2.5.29.17', seq(dns('critical.example'), email('user@example.com')), true)],
+  },
+  'two subject alternative name extensions, the first critical': {
+    extensions: [extension('2.5.29.17', seq(dns('first.example')), true), san(dns('second.example'))],
+  },
+  'two subject alternative name extensions, the last critical': {
+    extensions: [san(dns('first.example')), extension('2.5.29.17', seq(dns('second.example')), true)],
+  },
 };
 
 function octetsOf(hex: string) {
@@ -280,6 +290,10 @@ const csrCases: Record<string, Parameters<typeof csr>[0]> = {
       attribute('1.3.6.1.4.1.311.13.2.3', text(IA5, '10.0.19045.2')),
       attribute('1.2.840.113549.1.9.2', text(UTF8, 'unstructured')),
     ],
+  },
+  // csr.parse never returns SANs.critical
+  'extension request with a critical subjectAltName': {
+    attributes: [extensionRequest([extension('2.5.29.17', seq(dns('critical.example')), true)])],
   },
   'extension request': {
     attributes: [

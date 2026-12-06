@@ -13,7 +13,7 @@ import { opensslVerify } from './compare.ts';
 import { corpus } from './corpus.ts';
 import { differential } from './harness.ts';
 import { nativeSigner } from './native.ts';
-import { referenceSigner, type Signer } from './reference.ts';
+import { referenceSigner, type Signer, type SignParams } from './reference.ts';
 
 // production containers run in UTC, and node-openssl-cert2 formats -startdate/-enddate in local time
 process.env.TZ = 'UTC';
@@ -36,6 +36,10 @@ const referenceRejects = new Set<string>([
   'pathlen 1e21',
   'days 0',
   'days -5',
+  // SANs.critical must be a boolean (0.7.43 refuses every SANs.critical as an unknown name type)
+  'SANs critical a string',
+  'SANs critical a number',
+  'SANs critical null',
 ]);
 
 // cases the native signer leaves to OpenSSL (UnsupportedError): createSigner falls back and issues the
@@ -78,6 +82,30 @@ const fullSubjects = new Map<string, string>([
   ['subject number in an array first', 'postalCode=70112\nCN=n.example.com'],
 ]);
 
+// TEMPORARY, until the pin is node-openssl-cert2 0.7.44: SANs.critical, which the pinned 0.7.43 can't express (it
+// refuses it as an unknown name type). For these the reference signs the same options without `critical` instead,
+// and the candidate's certificate may differ from it only in the subjectAltName's critical flag, which must be the
+// one asked for. Then this list goes, and these cases must be identical like the rest.
+const referenceCantExpress = new Set<string>([
+  'SANs critical true, subject null',
+  'SANs critical true, subject with a value',
+  'SANs critical false, subject null',
+  'SANs critical false, subject with a value',
+  'SANs only critical',
+  'SANs critical true, without a subject',
+  'SANs critical true, without a subject, CSR empty subject',
+  'SANs critical false, without a subject',
+  'SANs critical false, without a subject, CSR empty subject',
+]);
+
+/** The options without SANs.critical, as node-openssl-cert2 0.7.43 can sign them. */
+function withoutSANsCritical(params: SignParams): SignParams {
+  const options = structuredClone(params.options);
+  const sans = options.extensions?.SANs as Record<string, unknown>;
+  delete sans.critical;
+  return { ...params, options };
+}
+
 /** A certificate's subject RDN count and subjectAltName extension, read from the DER. */
 function subjectAndSAN(pem: string): { rdns: number; san: Extension | undefined } {
   // not X509Certificate.subject: it is undefined for an empty subject in Node 24.18 and '' in 24.22
@@ -103,6 +131,35 @@ describe('differential: reference against candidate', { concurrency: availablePa
         const shadow = await shadowCASignCSR(params, referencePEM);
         assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
         assert.equal(shadow.signature, 'valid', 'shadow signature');
+        return;
+      }
+      if (referenceCantExpress.has(c.name)) {
+        assert.ok(outcome.kind === 'one rejected' && outcome.candidatePEM, JSON.stringify(outcome));
+        assert.match(outcome.reference, /Invalid SANs type : "critical"/);
+        const critical = (params.options.extensions?.SANs as { critical: boolean }).critical;
+        const automatic = await differential(withoutSANsCritical(params), () => nativeSigner(params));
+        assert.equal(automatic.kind, 'both signed', JSON.stringify(automatic));
+        const reference = subjectAndSAN(automatic.referencePEM).san;
+        const candidate = subjectAndSAN(automatic.candidatePEM).san;
+        if (!reference || !candidate) {
+          assert.equal(candidate, reference, 'no subjectAltName in either');
+          assert.deepEqual(automatic.differences, [], 'TBS fields differ');
+          return;
+        }
+        assert.equal(candidate.critical, critical, 'candidate subjectAltName critical as asked');
+        assert.deepEqual(
+          Buffer.from(candidate.extnValue.buffer),
+          Buffer.from(reference.extnValue.buffer),
+          'subjectAltName names',
+        );
+        const flagDiffers = reference.critical !== critical;
+        assert.deepEqual(
+          automatic.differences.map((d) => d.field),
+          flagDiffers ? ['extension 2.5.29.17'] : [],
+          `TBS fields differ: ${JSON.stringify(automatic.differences)}`,
+        );
+        assert.equal(automatic.text.length, flagDiffers ? 2 : 0, automatic.text.join('\n'));
+        assert.deepEqual(automatic.verify, { reference: undefined, candidate: undefined }, 'openssl verify');
         return;
       }
       if (csrVersions.has(c.name)) {

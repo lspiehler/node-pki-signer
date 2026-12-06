@@ -54,6 +54,12 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without a subject or whose subject has only attributes outside the signing policy, without `preserveDN`), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, the version this release pins, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
 
+`extensions.SANs.critical` sets the flag yourself, as `keyUsage`'s `critical` does: `true` makes the subjectAltName critical and `false` non-critical, whatever the subject (since 0.5.2, as node-openssl-cert2 0.7.44). Left out, the flag is automatic as above. **`false` with an empty subject breaks RFC 5280 4.2.1.6**, which requires the subjectAltName to be critical then; it is allowed so a caller can issue such a certificate on purpose. `critical` is a setting, not a name type: SANs with only `critical` and no names add no subjectAltName, as empty SANs don't. A value that isn't `true` or `false` (e.g. `'true'`, `1`, `null`) is refused (`SignerError`, step `build extensions`). node-openssl-cert2 takes the same option since 0.7.44, the version this release pins, so requests that fall back get the same flag.
+
+```js
+options.extensions = { SANs: { critical: true, DNS: ['example.com'] } };
+```
+
 ### Final certificates for CT precertificates
 
 `signFinalCertificate` builds the final certificate for a precertificate the CA signed. It takes the precertificate, the CT logs' SCT list and the CA's key, and returns the precertificate's TBS with the poison extension replaced by the SCT list, every other byte copied, signed again (ADR 0006). The serial and dates stay the precertificate's, so the embedded SCTs verify.
@@ -97,7 +103,7 @@ try {
 
 ### Parsing certificates and CSRs
 
-`parseCertificate(pem)` and `parseCSR(pem)` return what node-openssl-cert2's `x509.parse` and `csr.parse` return in `data` (0.7.41: `extensions`, `subject`, `subjectList`, `attributes`, `unrecognized`), without an `openssl` process (since 0.5.0, ADR 0007). They are synchronous. Extensions node-openssl-cert2 doesn't return come back in `unrecognized.extensions` as `{oid, critical, der}`, the value's DER in hex. `parseCSR` doesn't check the CSR's signature; `verifyCSR` does.
+`parseCertificate(pem)` and `parseCSR(pem)` return what node-openssl-cert2's `x509.parse` and `csr.parse` return in `data` (0.7.41: `extensions`, `subject`, `subjectList`, `attributes`, `unrecognized`), without an `openssl` process (since 0.5.0, ADR 0007). They are synchronous. Extensions node-openssl-cert2 doesn't return come back in `unrecognized.extensions` as `{oid, critical, der}`, the value's DER in hex. A certificate's critical subjectAltName comes back as `critical: true` in `extensions.SANs`, as its first key, and the key is left out otherwise, so the parsed SANs sign the same flag again (since 0.5.2, as node-openssl-cert2 0.7.44's `x509.parse`). `parseCSR` never returns it: a CSR's flag isn't the certificate's. `parseCSR` doesn't check the CSR's signature; `verifyCSR` does.
 
 ```js
 const { parseCSR, SignerError } = require('node-pki-signer');

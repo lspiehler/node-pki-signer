@@ -217,7 +217,7 @@ function readCertificate(der: Uint8Array): ParseResult {
   const subjectTlv = fields[offset + 4];
   if (!issuerTlv || !subjectTlv) throw new Error('no issuer or subject');
   const subject = readName(der, subjectTlv, READ_STEP);
-  const { extensions, unrecognized } = readExtensions(rawExtensions(tbs.extensions));
+  const { extensions, unrecognized } = readExtensions(rawExtensions(tbs.extensions), false);
   const bits = publicKeyBits(tbs.subjectPublicKeyInfo);
   const attributes: ParsedAttributes = {
     'Serial Number': serialText(new Uint8Array(tbs.serialNumber), algorithmText(tbs.signature)),
@@ -277,7 +277,7 @@ function readCSR(der: Uint8Array): ParseResult {
     (attribute) => attribute !== undefined,
   );
   const raw = request?.values[0] ? requestedExtensions(request.values[0]) : [];
-  const { extensions, unrecognized } = readExtensions(raw);
+  const { extensions, unrecognized } = readExtensions(raw, true);
 
   // X509_REQ_print_ex can't print an attribute without a value and stops: node-openssl-cert2 refuses such a CSR
   const empty = attributes.find(

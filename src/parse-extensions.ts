@@ -11,7 +11,8 @@ import { SignerError } from './errors.ts';
 import { asn1StringPrint, directoryName, ipAddress, objectText, onelineName, readName } from './openssl-text.ts';
 
 export interface ParsedExtensions {
-  SANs?: Record<string, string[]>;
+  /** `critical: true` (the first key) when a certificate's subjectAltName is critical; never for a CSR */
+  SANs?: { critical?: true } & Record<string, string[]>;
   keyUsage?: { critical?: true; usages: (string | undefined)[] };
   extendedKeyUsage?: { critical?: true; usages: string[] };
   basicConstraints?: { critical?: true } & Record<string, boolean | number | string | undefined>;
@@ -335,18 +336,25 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
 /**
  * The extensions in node-openssl-cert2's shape (null when none has an entry) and those set aside. A repeated
  * extension keeps its first place and its last value, as node-openssl-cert2 read the text. Throws when the subject
- * alternative names can't be read, as node-openssl-cert2 does.
+ * alternative names can't be read, as node-openssl-cert2 does. A certificate's critical subjectAltName comes back as
+ * `SANs.critical` (since node-openssl-cert2 0.7.44), so the parsed SANs sign the same flag again; a CSR's doesn't
+ * (`request`), because callers pass a CSR's SANs on to signing and its flag shouldn't decide the certificate's.
  */
-export function readExtensions(raw: RawExtension[]): {
+export function readExtensions(
+  raw: RawExtension[],
+  request: boolean,
+): {
   extensions: ParsedExtensions | null;
   unrecognized: Unrecognized | undefined;
 } {
   const decoded = new Map<keyof ParsedExtensions, Decoded>();
   const extensions: UnrecognizedExtension[] = [];
+  let sanCritical = false;
   for (const { oid, critical, value } of raw) {
     const entry = REGISTRY[oid];
     if (entry?.key === 'SANs') {
       decoded.set(entry.key, entry.decode(value, critical));
+      sanCritical = critical;
       continue;
     }
     try {
@@ -360,7 +368,7 @@ export function readExtensions(raw: RawExtension[]): {
     extensions.push({ oid, critical, der: hex(value) });
   }
   const sans = decoded.get('SANs') as SANs | undefined;
-  if (sans) decoded.set('SANs', sans.names);
+  if (sans) decoded.set('SANs', !request && sanCritical ? { critical: true, ...sans.names } : sans.names);
   const unrecognized: Unrecognized = {
     ...(sans?.unrecognized.length && { SANs: sans.unrecognized }),
     ...(extensions.length && { extensions }),
