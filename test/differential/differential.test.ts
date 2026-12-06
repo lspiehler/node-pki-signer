@@ -13,7 +13,7 @@ import { opensslVerify } from './compare.ts';
 import { corpus } from './corpus.ts';
 import { differential } from './harness.ts';
 import { nativeSigner } from './native.ts';
-import { referenceSigner, type Signer, type SignParams } from './reference.ts';
+import { referenceSigner, type Signer } from './reference.ts';
 
 // production containers run in UTC, and node-openssl-cert2 formats -startdate/-enddate in local time
 process.env.TZ = 'UTC';
@@ -36,7 +36,7 @@ const referenceRejects = new Set<string>([
   'pathlen 1e21',
   'days 0',
   'days -5',
-  // SANs.critical must be a boolean (0.7.43 refuses every SANs.critical as an unknown name type)
+  // SANs.critical must be a boolean
   'SANs critical a string',
   'SANs critical a number',
   'SANs critical null',
@@ -50,7 +50,7 @@ const fallsBack = new Set<string>([
   'pathlen 2^53',
   'startdate 1940',
   'subject with a lone surrogate',
-  // SANs.critical with a hash the native signer leaves to OpenSSL (also in referenceCantExpress until the pin moves)
+  // SANs.critical with a hash the native signer leaves to OpenSSL
   'SANs critical true, falls back (hash SHA256)',
 ]);
 
@@ -84,32 +84,6 @@ const fullSubjects = new Map<string, string>([
   ['subject number in an array first', 'postalCode=70112\nCN=n.example.com'],
 ]);
 
-// TEMPORARY, until the pin is node-openssl-cert2 0.7.44: SANs.critical, which the pinned 0.7.43 can't express (it
-// refuses it as an unknown name type). For these the reference signs the same options without `critical` instead,
-// and the candidate's certificate may differ from it only in the subjectAltName's critical flag, which must be the
-// one asked for. A case also in `fallsBack` must be refused by both until then (the candidate leaves it to OpenSSL).
-// Then this list goes, and these cases must be identical like the rest, or fall back.
-const referenceCantExpress = new Set<string>([
-  'SANs critical true, falls back (hash SHA256)',
-  'SANs critical true, subject null',
-  'SANs critical true, subject with a value',
-  'SANs critical false, subject null',
-  'SANs critical false, subject with a value',
-  'SANs only critical',
-  'SANs critical true, without a subject',
-  'SANs critical true, without a subject, CSR empty subject',
-  'SANs critical false, without a subject',
-  'SANs critical false, without a subject, CSR empty subject',
-]);
-
-/** The options without SANs.critical, as node-openssl-cert2 0.7.43 can sign them. */
-function withoutSANsCritical(params: SignParams): SignParams {
-  const options = structuredClone(params.options);
-  const sans = options.extensions?.SANs as Record<string, unknown>;
-  delete sans.critical;
-  return { ...params, options };
-}
-
 /** A certificate's subject RDN count and subjectAltName extension, read from the DER. */
 function subjectAndSAN(pem: string): { rdns: number; san: Extension | undefined } {
   // not X509Certificate.subject: it is undefined for an empty subject in Node 24.18 and '' in 24.22
@@ -129,49 +103,14 @@ describe('differential: reference against candidate', { concurrency: availablePa
         assert.equal(outcome.kind, 'both rejected', JSON.stringify(outcome));
         return;
       }
-      if (referenceCantExpress.has(c.name)) {
-        if (fallsBack.has(c.name)) {
-          assert.equal(outcome.kind, 'both rejected', JSON.stringify(outcome));
-          assert.match(outcome.reference, /Invalid SANs type : "critical"/);
-          return;
-        }
-        assert.ok(outcome.kind === 'one rejected' && outcome.candidatePEM, JSON.stringify(outcome));
-        assert.match(outcome.reference, /Invalid SANs type : "critical"/);
-        const critical = (params.options.extensions?.SANs as { critical: boolean }).critical;
-        const automatic = await differential(withoutSANsCritical(params), () => nativeSigner(params));
-        assert.equal(automatic.kind, 'both signed', JSON.stringify(automatic));
-        const reference = subjectAndSAN(automatic.referencePEM).san;
-        const candidate = subjectAndSAN(automatic.candidatePEM).san;
-        // SANs with only critical: no subjectAltName in either
-        const flagDiffers = reference !== undefined && candidate !== undefined && reference.critical !== critical;
-        if (!reference || !candidate) {
-          assert.equal(candidate, reference, 'no subjectAltName in either');
-        } else {
-          assert.equal(candidate.critical, critical, 'candidate subjectAltName critical as asked');
-          assert.deepEqual(
-            Buffer.from(candidate.extnValue.buffer),
-            Buffer.from(reference.extnValue.buffer),
-            'subjectAltName names',
-          );
-        }
-        assert.deepEqual(
-          automatic.differences.map((d) => d.field),
-          flagDiffers ? ['extension 2.5.29.17'] : [],
-          `TBS fields differ: ${JSON.stringify(automatic.differences)}`,
-        );
-        const sanLine = (sign: string, isCritical: boolean) =>
-          `${sign} X509v3 Subject Alternative Name: ${isCritical ? 'critical' : ''}`;
-        assert.deepEqual(
-          automatic.text.map((l) => l.replace(/\s+/g, ' ')),
-          flagDiffers ? [sanLine('-', !critical), sanLine('+', critical)] : [],
-          'openssl x509 -text differs',
-        );
-        assert.deepEqual(automatic.verify, { reference: undefined, candidate: undefined }, 'openssl verify');
-        return;
-      }
       if (fallsBack.has(c.name)) {
         assert.ok(outcome.kind === 'one rejected' && outcome.reference === 'signed', JSON.stringify(outcome));
         const referencePEM = await referenceSigner(params);
+        // the fallback signs SANs.critical as asked
+        const critical = (params.options.extensions?.SANs as { critical?: unknown } | undefined)?.critical;
+        if (typeof critical === 'boolean') {
+          assert.equal(subjectAndSAN(referencePEM).san?.critical, critical, 'fallback subjectAltName critical');
+        }
         const shadow = await shadowCASignCSR(params, referencePEM);
         assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
         assert.equal(shadow.signature, 'valid', 'shadow signature');
