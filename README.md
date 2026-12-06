@@ -52,7 +52,7 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 ### Empty subjects
 
-With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without one), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, the version this release pins, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
+With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without a subject or whose subject has only attributes outside the signing policy, without `preserveDN`), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, the version this release pins, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
 
 ### Final certificates for CT precertificates
 

@@ -55,7 +55,7 @@ const csrVersions = new Set<string>(['CSR version 2 (Meraki MDM)', 'CSR version 
 // lists that subject as node:crypto prints it (RFC 2253 escapes). Since node-openssl-cert2 0.7.38 the
 // reference escapes `/`, `+` and `\` in -subj and csr.parse reads subjects correctly, so only nested
 // arrays are left.
-// Where the reference's subject is empty (the nested-array templates), node-openssl-cert2 (since 0.7.43) marks
+// Where the reference's subject is empty (the nested-array templates, or a non-string array element first), node-openssl-cert2 (since 0.7.43) marks
 // subjectAltName critical, as RFC 5280 4.2.1.6 requires, while the candidate issues the full subject with it
 // non-critical. That flag is the only other difference allowed: the SAN's names must be the same bytes.
 const fullSubjects = new Map<string, string>([
@@ -74,6 +74,8 @@ const fullSubjects = new Map<string, string>([
   // numbers are issued as text, where the reference leaves the attribute out
   ['subject number', 'postalCode=70112\nCN=n.example.com'],
   ['subject number in an array', 'postalCode=70112\nCN=n.example.com'],
+  // a non-string array element before the other attributes: the reference issues an empty subject
+  ['subject number in an array first', 'postalCode=70112\nCN=n.example.com'],
 ]);
 
 /** A certificate's subject RDN count and subjectAltName extension, read from the DER. */

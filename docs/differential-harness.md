@@ -1,6 +1,6 @@
 # Differential harness
 
-Phase 0 of ADR 0001. The harness proves that a new signing path issues the same certificates as today's: node-openssl-cert2 `x509.CASignCSR` 0.7.39, the version pkiaas pins. It signs every corpus case with both paths and compares the results. The candidate is the library's native signer, `caSignCSR` (phase 1).
+Phase 0 of ADR 0001. The harness proves that a new signing path issues the same certificates as today's: node-openssl-cert2 `x509.CASignCSR` 0.7.43, the version this library pins. It signs every corpus case with both paths and compares the results. The candidate is the library's native signer, `caSignCSR` (phase 1).
 
 Run it with `npm test`, or only the harness with `node --test test/differential/differential.test.ts` (about 15 seconds). It needs the system `openssl` 3.5 or later, because the reference path calls it.
 
@@ -12,7 +12,7 @@ For each case, with the validity dates fixed by the options:
 - **`openssl x509 -text`:** the same, apart from the serial number and signature value.
 - **Refusals:** if the reference refuses a case, the candidate must refuse it too (`referenceRejects`).
 - **Fallbacks:** for the cases in `fallsBack`, the native signer throws `UnsupportedError`, so `createSigner` falls back to OpenSSL and issues the reference's certificate. Shadow mode must report them as `unsupported`.
-- **Intended differences (ADR 0002):** for the cases in `fullSubjects` (templates with nested subject arrays), the reference empties the subject or keeps only part of it. The candidate must issue the full subject listed there, and nothing else may differ. For the `template dev template …` cases the reference's subject is empty, so its subjectAltName is critical (RFC 5280 4.2.1.6, since node-openssl-cert2 0.7.43), while the candidate's full subject keeps it non-critical. For them the SAN's critical flag is the only other difference allowed: its names must be the same bytes, and shadow mode must report exactly `subject` and `extension 2.5.29.17`.
+- **Intended differences (ADR 0002):** for the cases in `fullSubjects` (templates with nested subject arrays), the reference empties the subject or keeps only part of it. The candidate must issue the full subject listed there, and nothing else may differ. For the `template dev template …` cases and `subject number in an array first` the reference's subject is empty, so its subjectAltName is critical (RFC 5280 4.2.1.6, since node-openssl-cert2 0.7.43), while the candidate's full subject keeps it non-critical. For them the SAN's critical flag is the only other difference allowed: its names must be the same bytes, and shadow mode must report exactly `subject` and `extension 2.5.29.17`.
 - **CSR versions (ADR 0005):** for the cases in `csrVersions`, CSRs with version 2 instead of v1, the reference refuses and the candidate must sign: with the CSR's key, verified by `openssl verify`, and matched by shadow mode.
 
 In phase 0 the candidate was the reference itself, which showed that the corpus and the comparison are deterministic. The harness's own tests check that it reports a missing extension, a changed validity and a refusal.

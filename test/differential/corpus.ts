@@ -569,6 +569,8 @@ export const corpus: CorpusCase[] = [
     'subject only empty values': (o) => (o.subject = { commonName: '' }),
     'subject number': (o) => (o.subject = { commonName: 'n.example.com', postalCode: 70112 }),
     'subject number in an array': (o) => (o.subject = { commonName: 'n.example.com', postalCode: [70112] }),
+    // the reference stops at the number when it comes first, so its subject is empty
+    'subject number in an array first': (o) => (o.subject = { postalCode: [70112], commonName: 'n.example.com' }),
     'subject with a lone surrogate': (o) => (o.subject = { commonName: 'a\uD800b.example.com' }),
     'customOID basicConstraints': (o) =>
       (o.extensions = { ...o.extensions, customOIDs: [{ OID: '2.5.29.19', value: 'critical,DER:30:03:01:01:FF' }] }),
