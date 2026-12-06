@@ -565,6 +565,8 @@ export const corpus: CorpusCase[] = [
     // node-openssl-cert2 issues `-subj /` for a null or false subject
     'subject null': (o) => (o.subject = null),
     'subject false': (o) => (o.subject = false),
+    'subject empty object': (o) => (o.subject = {}),
+    'subject only empty values': (o) => (o.subject = { commonName: '' }),
     'subject number': (o) => (o.subject = { commonName: 'n.example.com', postalCode: 70112 }),
     'subject number in an array': (o) => (o.subject = { commonName: 'n.example.com', postalCode: [70112] }),
     'subject with a lone surrogate': (o) => (o.subject = { commonName: 'a\uD800b.example.com' }),
@@ -629,6 +631,17 @@ export const corpus: CorpusCase[] = [
   corpusCase({
     name: 'CSR subject only outside the signing policy, without a subject',
     csr: { subject: '/description=Lab printer' },
+    adjust: (o) => delete o.subject,
+  }),
+  // RFC 5280 4.2.1.6: the CSR's subject is issued empty, so subjectAltName is critical
+  corpusCase({
+    name: 'CSR empty subject with SANs, without a subject',
+    csr: { subject: '/', config: ['subjectAltName = DNS:example.net'] },
+    adjust: (o) => delete o.subject,
+  }),
+  corpusCase({
+    name: 'CSR subject only outside the signing policy with SANs, without a subject',
+    csr: { subject: '/description=Lab printer', config: ['subjectAltName = DNS:printer.example.net'] },
     adjust: (o) => delete o.subject,
   }),
   corpusCase({

@@ -7,7 +7,7 @@ import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import { CertificationRequest } from '@peculiar/asn1-csr';
 import { AsnConvert } from '@peculiar/asn1-schema';
-import { Certificate } from '@peculiar/asn1-x509';
+import { Certificate, Extension, id_ce_subjectAltName } from '@peculiar/asn1-x509';
 import { shadowCASignCSR } from '../../src/index.ts';
 import { opensslVerify } from './compare.ts';
 import { corpus } from './corpus.ts';
@@ -55,6 +55,10 @@ const csrVersions = new Set<string>(['CSR version 2 (Meraki MDM)', 'CSR version 
 // lists that subject as node:crypto prints it (RFC 2253 escapes). Since node-openssl-cert2 0.7.38 the
 // reference escapes `/`, `+` and `\` in -subj and csr.parse reads subjects correctly, so only nested
 // arrays are left.
+// The reference's subject for the nested-array templates is empty, but node-openssl-cert2 decides the SAN's
+// critical flag from options.subject (not empty here), so it keeps SAN non-critical, as the candidate does with
+// the full subject. When the harness pins node-openssl-cert2 0.7.43 and `sanCritical` goes, check that these
+// cases still pass with SAN compared like every other extension; never filter the SAN out for them.
 const fullSubjects = new Map<string, string>([
   // templates saved with nested arrays ([["US"]]): the reference issues the attributes before the
   // first nested one, here none
@@ -82,7 +86,25 @@ const sanCritical = new Set<string>([
   'subject empty list',
   'subject null',
   'subject false',
+  'subject empty object',
+  'subject only empty values',
+  'CSR empty subject with SANs, without a subject',
+  'CSR subject only outside the signing policy with SANs, without a subject',
 ]);
+
+// node-openssl-cert2 0.7.42 writes `-subj ''` for `subject: {}`, which openssl ca refuses; its sibling fix (0.7.43)
+// writes `-subj /`. Until then the candidate signs alone: an empty subject with a critical SAN.
+const referenceRefusesEmptyObject = new Set<string>(['subject empty object']);
+
+/** The certificate's subject has no RDNs and its SAN is critical; returns the SAN. */
+function emptySubjectCriticalSAN(pem: string): Extension {
+  // read from the DER: X509Certificate.subject is undefined for an empty subject in Node 24.18 and '' in 24.22
+  const { tbsCertificate } = AsnConvert.parse(new X509Certificate(pem).raw, Certificate);
+  assert.equal(tbsCertificate.subject.length, 0, 'empty subject');
+  const san = tbsCertificate.extensions?.find((e) => e.extnID === id_ce_subjectAltName);
+  assert.equal(san?.critical, true, 'subjectAltName critical');
+  return san;
+}
 
 const candidate: Signer = nativeSigner;
 
@@ -122,6 +144,13 @@ describe('differential: reference against candidate', { concurrency: availablePa
         assert.equal(shadow.signature, 'valid', 'shadow signature');
         return;
       }
+      if (referenceRefusesEmptyObject.has(c.name)) {
+        assert.ok(outcome.kind === 'one rejected' && outcome.candidatePEM, JSON.stringify(outcome));
+        assert.match(outcome.reference, /This name is not in that format: ''/);
+        emptySubjectCriticalSAN(outcome.candidatePEM);
+        assert.equal(await opensslVerify(outcome.candidatePEM, params.ca), undefined, 'openssl verify');
+        return;
+      }
       const fullSubject = fullSubjects.get(c.name);
       if (fullSubject !== undefined) {
         assert.ok(outcome.kind !== 'both rejected' && outcome.candidatePEM, JSON.stringify(outcome));
@@ -133,9 +162,15 @@ describe('differential: reference against candidate', { concurrency: availablePa
         const [san, ...others] = outcome.differences;
         assert.deepEqual(others, [], 'TBS fields differ');
         assert.equal(san?.field, 'extension 2.5.29.17', JSON.stringify(outcome.differences));
-        // read from the DER: X509Certificate.subject is undefined for an empty subject in Node 24.18 and '' in 24.22
-        const issued = AsnConvert.parse(new X509Certificate(outcome.candidatePEM).raw, Certificate);
-        assert.equal(issued.tbsCertificate.subject.length, 0, 'empty subject');
+        // the same names; only the critical flag differs
+        const candidateSAN = emptySubjectCriticalSAN(outcome.candidatePEM);
+        const referenceSAN = AsnConvert.parse(Buffer.from(san.reference, 'hex'), Extension);
+        assert.equal(referenceSAN.critical, false, 'reference subjectAltName critical');
+        assert.deepEqual(
+          Buffer.from(candidateSAN.extnValue.buffer),
+          Buffer.from(referenceSAN.extnValue.buffer),
+          'subjectAltName names',
+        );
         assert.deepEqual(
           outcome.text.map((l) => l.replace(/\s+/g, ' ')),
           ['- X509v3 Subject Alternative Name: ', '+ X509v3 Subject Alternative Name: critical'],
