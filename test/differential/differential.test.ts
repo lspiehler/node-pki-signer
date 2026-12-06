@@ -55,10 +55,10 @@ const csrVersions = new Set<string>(['CSR version 2 (Meraki MDM)', 'CSR version 
 // lists that subject as node:crypto prints it (RFC 2253 escapes). Since node-openssl-cert2 0.7.38 the
 // reference escapes `/`, `+` and `\` in -subj and csr.parse reads subjects correctly, so only nested
 // arrays are left.
-// The reference's subject for the nested-array templates is empty, but node-openssl-cert2 decides the SAN's
-// critical flag from options.subject (not empty here), so it keeps SAN non-critical, as the candidate does with
-// the full subject. When the harness pins node-openssl-cert2 0.7.43 and `sanCritical` goes, check that these
-// cases still pass with SAN compared like every other extension; never filter the SAN out for them.
+// The reference's subject for the nested-array templates is empty. node-openssl-cert2 0.7.43 marks the SAN
+// critical exactly when the issued subject is empty, so expect the reference's SAN critical for those cases,
+// while the candidate issues the full subject with a non-critical SAN. Re-check them when the harness pins
+// 0.7.43 and `sanCritical` goes, comparing the SAN on purpose; never filter it out silently.
 const fullSubjects = new Map<string, string>([
   // templates saved with nested arrays ([["US"]]): the reference issues the attributes before the
   // first nested one, here none
