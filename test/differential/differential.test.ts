@@ -7,6 +7,7 @@ import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import { CertificationRequest } from '@peculiar/asn1-csr';
 import { AsnConvert } from '@peculiar/asn1-schema';
+import { Certificate } from '@peculiar/asn1-x509';
 import { shadowCASignCSR } from '../../src/index.ts';
 import { opensslVerify } from './compare.ts';
 import { corpus } from './corpus.ts';
@@ -132,8 +133,9 @@ describe('differential: reference against candidate', { concurrency: availablePa
         const [san, ...others] = outcome.differences;
         assert.deepEqual(others, [], 'TBS fields differ');
         assert.equal(san?.field, 'extension 2.5.29.17', JSON.stringify(outcome.differences));
-        // node:crypto gives no subject for an empty one
-        assert.equal(new X509Certificate(outcome.candidatePEM).subject, undefined, 'empty subject');
+        // read from the DER: X509Certificate.subject is undefined for an empty subject in Node 24.18 and '' in 24.22
+        const issued = AsnConvert.parse(new X509Certificate(outcome.candidatePEM).raw, Certificate);
+        assert.equal(issued.tbsCertificate.subject.length, 0, 'empty subject');
         assert.deepEqual(
           outcome.text.map((l) => l.replace(/\s+/g, ' ')),
           ['- X509v3 Subject Alternative Name: ', '+ X509v3 Subject Alternative Name: critical'],
