@@ -47,7 +47,7 @@
     "@peculiar/asn1-schema": "3.0.0",
     "@peculiar/asn1-x509": "3.0.0",
     "asn1js": "4.1.0",
-    "node-openssl-cert2": "0.7.42"
+    "node-openssl-cert2": "0.7.43"
   },
   "peerDependencies": {
     "@google-cloud/kms": "^6.2.1",

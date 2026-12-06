@@ -44,7 +44,7 @@ What falls back:
 - **Forced** by `forceOpenSSL`.
 - **Unexpected errors** in the native path, so a bug there doesn't stop issuance.
 
-A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token or KMS key that isn't the CA's, a CSR whose signature doesn't verify, a subject OpenSSL would refuse) doesn't fall back, because OpenSSL refuses it too. Fallback reasons never contain keys, passphrases, PINs or CSRs. Requests that fall back get node-openssl-cert2's old subject and date behaviour (ADR 0002), and, with node-openssl-cert2 0.7.42 or older, a non-critical subjectAltName on an empty subject (see Empty subjects).
+A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token or KMS key that isn't the CA's, a CSR whose signature doesn't verify, a subject OpenSSL would refuse) doesn't fall back, because OpenSSL refuses it too. Fallback reasons never contain keys, passphrases, PINs or CSRs. Requests that fall back get node-openssl-cert2's old subject and date behaviour (ADR 0002).
 
 ### Permanent identifier SANs
 
@@ -52,7 +52,7 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 ### Empty subjects
 
-With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without one), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. This is an intended difference from node-openssl-cert2 0.7.42 and older, which issue it non-critical (and refuse `subject: {}`); it lasts until the pinned node-openssl-cert2 has the same fix (0.7.43). Until then, shadow mode reports these certificates as `differ` in `extension 2.5.29.17`, and a request that falls back to OpenSSL gets a non-critical subjectAltName (ADR 0004).
+With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without one), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, the version this release pins, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
 
 ### Final certificates for CT precertificates
 

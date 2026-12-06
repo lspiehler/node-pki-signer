@@ -1,4 +1,4 @@
-// The native parser (parseCertificate, parseCSR) against node-openssl-cert2 0.7.42's x509.parse and csr.parse: every
+// The native parser (parseCertificate, parseCSR) against node-openssl-cert2 0.7.43's x509.parse and csr.parse: every
 // CSR, CA and issued certificate of the signing corpus, and certificates and CSRs built byte by byte for encodings the
 // openssl command line can't make. The results must be identical, apart from what node-openssl-cert2 never returns
 // (unrecognized.extensions) and the deliberate differences tested in src/parse.test.ts.
