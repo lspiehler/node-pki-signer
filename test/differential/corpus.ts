@@ -618,6 +618,11 @@ export const corpus: CorpusCase[] = [
     },
     // a setting, not a name type: with no names there is no subjectAltName
     'SANs only critical': (o) => (o.extensions = { ...o.extensions, SANs: { critical: true } }),
+    // an uppercase hash the native signer leaves to OpenSSL, which must then sign SANs.critical itself
+    'SANs critical true, falls back (hash SHA256)': (o) => {
+      o.hash = 'SHA256';
+      sansCritical(o, true);
+    },
     'SANs critical a string': (o) => {
       sansCritical(o, 'true');
     },

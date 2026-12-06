@@ -50,6 +50,8 @@ const fallsBack = new Set<string>([
   'pathlen 2^53',
   'startdate 1940',
   'subject with a lone surrogate',
+  // SANs.critical with a hash the native signer leaves to OpenSSL (also in referenceCantExpress until the pin moves)
+  'SANs critical true, falls back (hash SHA256)',
 ]);
 
 // ADR 0005: CSRs with a version other than v1, which the reference refuses and the candidate signs
@@ -85,8 +87,10 @@ const fullSubjects = new Map<string, string>([
 // TEMPORARY, until the pin is node-openssl-cert2 0.7.44: SANs.critical, which the pinned 0.7.43 can't express (it
 // refuses it as an unknown name type). For these the reference signs the same options without `critical` instead,
 // and the candidate's certificate may differ from it only in the subjectAltName's critical flag, which must be the
-// one asked for. Then this list goes, and these cases must be identical like the rest.
+// one asked for. A case also in `fallsBack` must be refused by both until then (the candidate leaves it to OpenSSL).
+// Then this list goes, and these cases must be identical like the rest, or fall back.
 const referenceCantExpress = new Set<string>([
+  'SANs critical true, falls back (hash SHA256)',
   'SANs critical true, subject null',
   'SANs critical true, subject with a value',
   'SANs critical false, subject null',
@@ -125,15 +129,12 @@ describe('differential: reference against candidate', { concurrency: availablePa
         assert.equal(outcome.kind, 'both rejected', JSON.stringify(outcome));
         return;
       }
-      if (fallsBack.has(c.name)) {
-        assert.ok(outcome.kind === 'one rejected' && outcome.reference === 'signed', JSON.stringify(outcome));
-        const referencePEM = await referenceSigner(params);
-        const shadow = await shadowCASignCSR(params, referencePEM);
-        assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
-        assert.equal(shadow.signature, 'valid', 'shadow signature');
-        return;
-      }
       if (referenceCantExpress.has(c.name)) {
+        if (fallsBack.has(c.name)) {
+          assert.equal(outcome.kind, 'both rejected', JSON.stringify(outcome));
+          assert.match(outcome.reference, /Invalid SANs type : "critical"/);
+          return;
+        }
         assert.ok(outcome.kind === 'one rejected' && outcome.candidatePEM, JSON.stringify(outcome));
         assert.match(outcome.reference, /Invalid SANs type : "critical"/);
         const critical = (params.options.extensions?.SANs as { critical: boolean }).critical;
@@ -141,25 +142,39 @@ describe('differential: reference against candidate', { concurrency: availablePa
         assert.equal(automatic.kind, 'both signed', JSON.stringify(automatic));
         const reference = subjectAndSAN(automatic.referencePEM).san;
         const candidate = subjectAndSAN(automatic.candidatePEM).san;
+        // SANs with only critical: no subjectAltName in either
+        const flagDiffers = reference !== undefined && candidate !== undefined && reference.critical !== critical;
         if (!reference || !candidate) {
           assert.equal(candidate, reference, 'no subjectAltName in either');
-          assert.deepEqual(automatic.differences, [], 'TBS fields differ');
-          return;
+        } else {
+          assert.equal(candidate.critical, critical, 'candidate subjectAltName critical as asked');
+          assert.deepEqual(
+            Buffer.from(candidate.extnValue.buffer),
+            Buffer.from(reference.extnValue.buffer),
+            'subjectAltName names',
+          );
         }
-        assert.equal(candidate.critical, critical, 'candidate subjectAltName critical as asked');
-        assert.deepEqual(
-          Buffer.from(candidate.extnValue.buffer),
-          Buffer.from(reference.extnValue.buffer),
-          'subjectAltName names',
-        );
-        const flagDiffers = reference.critical !== critical;
         assert.deepEqual(
           automatic.differences.map((d) => d.field),
           flagDiffers ? ['extension 2.5.29.17'] : [],
           `TBS fields differ: ${JSON.stringify(automatic.differences)}`,
         );
-        assert.equal(automatic.text.length, flagDiffers ? 2 : 0, automatic.text.join('\n'));
+        const sanLine = (sign: string, isCritical: boolean) =>
+          `${sign} X509v3 Subject Alternative Name: ${isCritical ? 'critical' : ''}`;
+        assert.deepEqual(
+          automatic.text.map((l) => l.replace(/\s+/g, ' ')),
+          flagDiffers ? [sanLine('-', !critical), sanLine('+', critical)] : [],
+          'openssl x509 -text differs',
+        );
         assert.deepEqual(automatic.verify, { reference: undefined, candidate: undefined }, 'openssl verify');
+        return;
+      }
+      if (fallsBack.has(c.name)) {
+        assert.ok(outcome.kind === 'one rejected' && outcome.reference === 'signed', JSON.stringify(outcome));
+        const referencePEM = await referenceSigner(params);
+        const shadow = await shadowCASignCSR(params, referencePEM);
+        assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
+        assert.equal(shadow.signature, 'valid', 'shadow signature');
         return;
       }
       if (csrVersions.has(c.name)) {

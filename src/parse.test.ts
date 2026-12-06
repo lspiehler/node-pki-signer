@@ -91,31 +91,6 @@ describe('unrecognized', () => {
   });
 });
 
-describe('a critical subjectAltName', () => {
-  const critical = (...names: Uint8Array[]) => extension('2.5.29.17', seq(...names), true);
-
-  test('comes back as SANs.critical, the first key, for a certificate', () => {
-    const parsed = parseCertificate(certificate({ extensions: [critical(dns('a.example'), dns('b.example'))] }));
-    assert.deepEqual(parsed.extensions, { SANs: { critical: true, DNS: ['a.example', 'b.example'] } });
-    assert.equal(Object.keys(parsed.extensions.SANs)[0], 'critical');
-    // and only then
-    const plain = parseCertificate(certificate({ extensions: [san(dns('a.example'))] }));
-    assert.deepEqual(plain.extensions, { SANs: { DNS: ['a.example'] } });
-  });
-
-  test("takes the last subjectAltName extension's flag, as its names", () => {
-    const last = parseCertificate(certificate({ extensions: [critical(dns('a.example')), san(dns('b.example'))] }));
-    assert.deepEqual(last.extensions, { SANs: { DNS: ['b.example'] } });
-    const first = parseCertificate(certificate({ extensions: [san(dns('a.example')), critical(dns('b.example'))] }));
-    assert.deepEqual(first.extensions, { SANs: { critical: true, DNS: ['b.example'] } });
-  });
-
-  test("doesn't for a CSR: its flag isn't the certificate's", () => {
-    const parsed = parseCSR(csr({ attributes: [extensionRequest([critical(dns('a.example'))])] }));
-    assert.deepEqual(parsed.extensions, { SANs: { DNS: ['a.example'] } });
-  });
-});
-
 describe('deliberate differences from node-openssl-cert2 0.7.41', () => {
   test("names in Microsoft's extension request are read, as OpenSSL reads them", async () => {
     const pem = csr({

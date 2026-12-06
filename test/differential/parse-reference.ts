@@ -27,25 +27,10 @@ export function nativeParse(kind: ParseKind, pem: string): { data: ParseResult }
   }
 }
 
-// TEMPORARY, until the pin is node-openssl-cert2 0.7.44: the pinned 0.7.43 doesn't return SANs.critical for a
-// certificate's critical subjectAltName, so it is left out of the native result before comparing. Then this goes,
-// and every corpus certificate with a critical subjectAltName (the empty-subject cases) and the built critical ones
-// compare in full. src/parse.test.ts checks the native SANs.critical meanwhile.
-function withoutSANCritical(result: Omit<ParseResult, 'unrecognized'>): Omit<ParseResult, 'unrecognized'> {
-  const sans = result.extensions?.SANs;
-  if (!sans || !('critical' in sans)) return result;
-  const names = Object.fromEntries(Object.entries(sans).filter(([type]) => type !== 'critical')) as Record<
-    string,
-    string[]
-  >;
-  return { ...result, extensions: { ...result.extensions, SANs: names } };
-}
-
 /** The native result without what node-openssl-cert2 never returns (`unrecognized.extensions`). */
 export function comparable(result: ParseResult): unknown {
   const { unrecognized, ...rest } = result;
-  const compared = withoutSANCritical(rest);
-  return unrecognized?.SANs ? { ...compared, unrecognized: { SANs: unrecognized.SANs } } : compared;
+  return unrecognized?.SANs ? { ...rest, unrecognized: { SANs: unrecognized.SANs } } : rest;
 }
 
 /** The top-level keys (and extension keys) where the two parses differ; [] when they match. */
