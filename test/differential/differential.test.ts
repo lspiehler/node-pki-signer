@@ -36,6 +36,10 @@ const referenceRejects = new Set<string>([
   'pathlen 1e21',
   'days 0',
   'days -5',
+  // SANs.critical must be a boolean
+  'SANs critical a string',
+  'SANs critical a number',
+  'SANs critical null',
 ]);
 
 // cases the native signer leaves to OpenSSL (UnsupportedError): createSigner falls back and issues the
@@ -46,6 +50,8 @@ const fallsBack = new Set<string>([
   'pathlen 2^53',
   'startdate 1940',
   'subject with a lone surrogate',
+  // SANs.critical with a hash the native signer leaves to OpenSSL
+  'SANs critical true, falls back (hash SHA256)',
 ]);
 
 // ADR 0005: CSRs with a version other than v1, which the reference refuses and the candidate signs
@@ -100,6 +106,11 @@ describe('differential: reference against candidate', { concurrency: availablePa
       if (fallsBack.has(c.name)) {
         assert.ok(outcome.kind === 'one rejected' && outcome.reference === 'signed', JSON.stringify(outcome));
         const referencePEM = await referenceSigner(params);
+        // the fallback signs SANs.critical as asked
+        const critical = (params.options.extensions?.SANs as { critical?: unknown } | undefined)?.critical;
+        if (typeof critical === 'boolean') {
+          assert.equal(subjectAndSAN(referencePEM).san?.critical, critical, 'fallback subjectAltName critical');
+        }
         const shadow = await shadowCASignCSR(params, referencePEM);
         assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
         assert.equal(shadow.signature, 'valid', 'shadow signature');

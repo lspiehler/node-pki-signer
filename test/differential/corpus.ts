@@ -111,6 +111,15 @@ function corpusCase(spec: CaseSpec): CorpusCase {
 
 const withHash = (options: TemplateOptions, hash: string): TemplateOptions => ({ ...options, hash });
 
+/** Sets `SANs.critical` on the options' SANs, before or after the names. */
+function sansCritical(options: SignOptions, critical: unknown, place: 'first' | 'last' = 'first') {
+  const sans = options.extensions?.SANs as Record<string, unknown>;
+  options.extensions = {
+    ...options.extensions,
+    SANs: place === 'first' ? { critical, ...sans } : { ...sans, critical },
+  };
+}
+
 // times are what processTemplate gives service certificates: now - 5 minutes to now + days
 const serviceDates = (days: number) => ({
   startdate: new Date(now.getTime() - 5 * 60 * 1000),
@@ -591,6 +600,38 @@ export const corpus: CorpusCase[] = [
         ],
       }),
     'SANs IPv6 with a zone': (o) => (o.extensions = { ...o.extensions, SANs: { IP: ['fe80::1%eth0'] } }),
+    // SANs.critical (node-openssl-cert2 0.7.44) sets the flag whatever the subject; false on an empty subject breaks
+    // RFC 5280 4.2.1.6 but is allowed. The key's place among the names doesn't matter.
+    'SANs critical true, subject null': (o) => {
+      o.subject = null;
+      sansCritical(o, true);
+    },
+    'SANs critical true, subject with a value': (o) => {
+      sansCritical(o, true, 'last');
+    },
+    'SANs critical false, subject null': (o) => {
+      o.subject = null;
+      sansCritical(o, false, 'last');
+    },
+    'SANs critical false, subject with a value': (o) => {
+      sansCritical(o, false);
+    },
+    // a setting, not a name type: with no names there is no subjectAltName
+    'SANs only critical': (o) => (o.extensions = { ...o.extensions, SANs: { critical: true } }),
+    // an uppercase hash the native signer leaves to OpenSSL, which must then sign SANs.critical itself
+    'SANs critical true, falls back (hash SHA256)': (o) => {
+      o.hash = 'SHA256';
+      sansCritical(o, true);
+    },
+    'SANs critical a string': (o) => {
+      sansCritical(o, 'true');
+    },
+    'SANs critical a number': (o) => {
+      sansCritical(o, 1);
+    },
+    'SANs critical null': (o) => {
+      sansCritical(o, null);
+    },
     'pathlen 1.5': (o) =>
       (o.extensions = { ...o.extensions, basicConstraints: { critical: true, CA: true, pathlen: 1.5 } }),
     'pathlen 1e21': (o) =>
@@ -646,6 +687,24 @@ export const corpus: CorpusCase[] = [
     csr: { subject: '/description=Lab printer', config: ['subjectAltName = DNS:printer.example.net'] },
     adjust: (o) => delete o.subject,
   }),
+  // SANs.critical without a subject option: the CSR's subject, with a value or empty, doesn't change the flag
+  ...[true, false].flatMap((critical) => [
+    corpusCase({
+      name: `SANs critical ${critical}, without a subject`,
+      adjust: (o) => {
+        delete o.subject;
+        sansCritical(o, critical);
+      },
+    }),
+    corpusCase({
+      name: `SANs critical ${critical}, without a subject, CSR empty subject`,
+      csr: { subject: '/', config: ['subjectAltName = DNS:example.net'] },
+      adjust: (o) => {
+        delete o.subject;
+        sansCritical(o, critical);
+      },
+    }),
+  ]),
   corpusCase({
     name: 'CSR subject outside the signing policy, without a subject, with preserveDN',
     csr: { subject: '/CN=www.example.com/description=Lab printer' },

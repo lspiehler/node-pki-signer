@@ -268,6 +268,44 @@ describe('caSignCSR', () => {
     }
   });
 
+  // SANs.critical sets the flag whatever the subject; false on an empty subject breaks RFC 5280 4.2.1.6, as asked
+  test('marks subjectAltName as SANs.critical says, with an empty subject or one with a value', async () => {
+    for (const critical of [true, false]) {
+      for (const subject of [null, { commonName: 'unit.example.com' }]) {
+        const { data } = await caSignCSR(params({ subject, extensions: { SANs: { ...SANs, critical } } }));
+        const { san } = parseCertificate(data);
+        assert.equal(san?.critical, critical, `critical ${critical}, subject ${JSON.stringify(subject)}`);
+      }
+      for (const csr of [emptySubjectCSR, undefined]) {
+        const { data } = await caSignCSR({
+          ...params(),
+          ...(csr && { csr }),
+          options: { extensions: { SANs: { critical, ...SANs } } },
+        });
+        assert.equal(parseCertificate(data).san?.critical, critical, `critical ${critical}, the CSR's subject`);
+      }
+    }
+  });
+
+  test('adds no subjectAltName for SANs with only critical', async () => {
+    for (const critical of [true, false, undefined]) {
+      const { data } = await caSignCSR(params({ subject: null, extensions: { SANs: { critical } } }));
+      assert.equal(parseCertificate(data).san, undefined);
+    }
+  });
+
+  test('refuses a SANs.critical that is not a boolean', async () => {
+    for (const critical of ['true', 1, null]) {
+      for (const sans of [{ ...SANs, critical }, { critical }]) {
+        await assert.rejects(caSignCSR(params({ extensions: { SANs: sans } })), (err: unknown) => {
+          assert.ok(failsAt('build extensions')(err));
+          assert.match(String(err), /SANs critical must be a boolean/);
+          return true;
+        });
+      }
+    }
+  });
+
   test('leaves a permanent identifier with a lone surrogate to OpenSSL', async () => {
     await assert.rejects(
       caSignCSR(params({ extensions: { SANs: { permanentIdentifier: ['\ud800abc'] } } })),

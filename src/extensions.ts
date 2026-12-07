@@ -299,14 +299,20 @@ function generalName(type: string, value: unknown): GeneralName {
   }
 }
 
-// RFC 5280 4.2.1.6: with an empty subject, the subjectAltName extension MUST be critical
+// SANs.critical (a setting, not a name type) sets the flag; left out, it is automatic: RFC 5280 4.2.1.6 says that
+// with an empty subject the subjectAltName extension MUST be critical. SANs with only `critical` add no extension.
 function subjectAltName(value: unknown, emptySubject: boolean): Extension | undefined {
   if (!value || Object.keys(value).length === 0) return undefined;
-  const names = Object.entries(value as Record<string, unknown>).flatMap(([type, values]) =>
+  const { critical, ...types } = value as Record<string, unknown>;
+  if (critical !== undefined && typeof critical !== 'boolean') {
+    throw new SignerError(step, 'SANs critical must be a boolean');
+  }
+  if (Object.keys(types).length === 0) return undefined;
+  const names = Object.entries(types).flatMap(([type, values]) =>
     list(values, `SANs ${type}`).map((v) => generalName(type, v)),
   );
   if (names.length === 0) throw new SignerError(step, 'SANs has no names');
-  return extension(id_ce_subjectAltName, emptySubject, der(new SubjectAlternativeName(names)));
+  return extension(id_ce_subjectAltName, critical ?? emptySubject, der(new SubjectAlternativeName(names)));
 }
 
 const builders: Record<string, (value: unknown) => Extension | undefined> = {
@@ -321,7 +327,7 @@ const builders: Record<string, (value: unknown) => Extension | undefined> = {
 
 /**
  * The extensions after SKI and AKI, in the order `openssl ca` adds them. `emptySubject` says the certificate's
- * subject has no RDNs, which makes subjectAltName critical (RFC 5280 4.2.1.6).
+ * subject has no RDNs, which makes subjectAltName critical (RFC 5280 4.2.1.6) unless `SANs.critical` says otherwise.
  */
 export function buildExtensions(
   extensions: Record<string, unknown> | null | undefined,

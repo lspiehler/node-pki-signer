@@ -1,6 +1,6 @@
 # Differential harness
 
-Phase 0 of ADR 0001. The harness proves that a new signing path issues the same certificates as today's: node-openssl-cert2 `x509.CASignCSR` 0.7.43, the version this library pins. It signs every corpus case with both paths and compares the results. The candidate is the library's native signer, `caSignCSR` (phase 1).
+Phase 0 of ADR 0001. The harness proves that a new signing path issues the same certificates as today's: node-openssl-cert2 `x509.CASignCSR` 0.7.44, the version this library pins. It signs every corpus case with both paths and compares the results. The candidate is the library's native signer, `caSignCSR` (phase 1).
 
 Run it with `npm test`, or only the harness with `node --test test/differential/differential.test.ts` (about 15 seconds). It needs the system `openssl` 3.5 or later, because the reference path calls it.
 
@@ -13,6 +13,7 @@ For each case, with the validity dates fixed by the options:
 - **Refusals:** if the reference refuses a case, the candidate must refuse it too (`referenceRejects`).
 - **Fallbacks:** for the cases in `fallsBack`, the native signer throws `UnsupportedError`, so `createSigner` falls back to OpenSSL and issues the reference's certificate. Shadow mode must report them as `unsupported`.
 - **Intended differences (ADR 0002):** for the cases in `fullSubjects` (templates with nested subject arrays), the reference empties the subject or keeps only part of it. The candidate must issue the full subject listed there, and nothing else may differ. For the `template dev template …` cases and `subject number in an array first` the reference's subject is empty, so its subjectAltName is critical (RFC 5280 4.2.1.6, since node-openssl-cert2 0.7.43), while the candidate's full subject keeps it non-critical. For them the SAN's critical flag is the only other difference allowed: its names must be the same bytes, and shadow mode must report exactly `subject` and `extension 2.5.29.17`.
+- **`SANs.critical`:** the cases with it compare byte for byte like the rest. `SANs critical true, falls back (hash SHA256)` is in `fallsBack`: the native signer leaves its hash to OpenSSL, and the reference's certificate must carry the flag asked for. Parsing is unchanged: neither parser returns `SANs.critical` (ADR 0007).
 - **CSR versions (ADR 0005):** for the cases in `csrVersions`, CSRs with version 2 instead of v1, the reference refuses and the candidate must sign: with the CSR's key, verified by `openssl verify`, and matched by shadow mode.
 
 In phase 0 the candidate was the reference itself, which showed that the corpus and the comparison are deterministic. The harness's own tests check that it reports a missing extension, a changed validity and a refusal.
@@ -57,6 +58,7 @@ The native signer reproduces these. The intended differences are in ADR 0002.
 - **String types:** `-utf8` with the default `string_mask`, so country, serialNumber and dnQualifier are PrintableString, emailAddress and domainComponent are IA5String, and everything else is UTF8String (including organizationIdentifier, unstructuredName and unstructuredAddress, added in 0.7.39).
 - **Subject:** forced from `options.subject` when the options have one. If they don't, the CSR's subject is kept. The CSR's extensions are never copied.
 - **Empty subject (0.7.43):** subjectAltName is critical exactly when the issued subject is empty (RFC 5280 4.2.1.6), whether that comes from `options.subject` (null, false, `[]`, `{}`, only empty values) or from the CSR's subject after the policy filter. The corpus covers each of these with SANs.
+- **`SANs.critical` (0.7.44):** `true` or `false` sets the subjectAltName's flag whatever the subject, `false` on an empty subject included; left out, the flag is automatic as above. SANs with only `critical` add no subjectAltName, and a value that isn't a boolean is refused. The corpus covers both values with an empty subject, a subject with a value, and no `subject` option with a CSR subject that has a value or is empty.
 - **Subject order:** the order of node-openssl-cert2's `signing_policy` (since 0.7.39 the CA/Browser Forum Baseline Requirements order: DC, C, ST, L, postalCode, street, O, SN, GN, OU, CN, emailAddress, …), not the order given. Its config sets `preserve = yes`, but `openssl ca` still applies the policy order. Phase 0 missed this because its candidate was the reference.
 - **PQC digest:** with ML-DSA and SLH-DSA CAs, `sha256` gives the same certificate as `default`. OpenSSL ignores the digest.
 - **Empty usages:** SCEP RA certificates with empty key usage and extended key usage lists get neither extension.
