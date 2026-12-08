@@ -149,12 +149,38 @@ describe('refusals', () => {
     );
   });
 
+  test('an encrypted certificate block, which OpenSSL would decrypt with the line after it (ADR 0007)', () => {
+    const encrypted = certificate().replace(
+      '-----\n',
+      '-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00112233445566778899AABBCCDDEEFF\n\n',
+    );
+    refused(
+      () => parseCertificate(`${encrypted}x\n${certificate()}`),
+      "parse certificate: the certificate can't be read (an encrypted PEM block needs a pass phrase, which OpenSSL " +
+        'would read from the input): send the certificate on its own, in PEM form',
+    );
+  });
+
   test('a CSR attribute without a value, which OpenSSL cannot print', () => {
     refused(
       () => parseCSR(csr({ attributes: [seq(oid('1.2.840.113549.1.9.7'), set())] })),
       "parse CSR: the CSR can't be read (read DER: attribute 1.2.840.113549.1.9.7 has no value): it is damaged or " +
         'not a CSR; create a new one',
     );
+  });
+
+  // ADR 0007: asn1js's limits (10,000 values) are no reason to leave part of the input out: OpenSSL reads this CSR
+  // and prints its subject alternative name
+  test("a CSR over asn1js's limits is refused whole, never read in part", async () => {
+    const others = Array.from({ length: 4000 }, (_, i) => extension(`1.2.3.${i}`, seq()));
+    const pem = csr({ attributes: [extensionRequest([san(dns('limit.example')), ...others])] });
+    refused(
+      () => parseCSR(pem),
+      "parse CSR: the CSR can't be read (Maximum ASN.1 node count exceeded): it is damaged or not a CSR; create a " +
+        'new one',
+    );
+    const reference = await referenceParse('csr', pem);
+    assert.ok('data' in reference);
   });
 
   test('subject alternative names that cannot be read, as node-openssl-cert2 refuses them', async () => {

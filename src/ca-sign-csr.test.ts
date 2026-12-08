@@ -10,6 +10,7 @@ import { CertificationRequest } from '@peculiar/asn1-csr';
 import { AsnConvert } from '@peculiar/asn1-schema';
 import { AlgorithmIdentifier, Certificate, id_ce_subjectAltName } from '@peculiar/asn1-x509';
 import { readFile } from 'node:fs/promises';
+import { csr as builtCSR, oid, rsaKeyCSR, seq, set } from '../test/differential/der-builder.ts';
 import { openssl } from '../test/differential/openssl.ts';
 import {
   caSignCSR,
@@ -181,6 +182,36 @@ describe('caSignCSR', () => {
   test('refuses subject values OpenSSL would refuse', async () => {
     await assert.rejects(caSignCSR(params({ subject: { countryName: 'USA' } })), failsAt('build subject'));
     await assert.rejects(caSignCSR(params({ subject: { commonName: 'a'.repeat(65) } })), failsAt('build subject'));
+  });
+
+  // `openssl ca` copies such a value byte for byte, where ber.ts may have re-encoded it for the DER readers
+  test("leaves a CSR subject value sent as a SEQUENCE to OpenSSL, when the CSR's subject is issued", async () => {
+    const withoutSubject = { ...params().options };
+    delete withoutSubject.subject;
+    for (const value of ['3003010200', '30800201010000', '3003020101']) {
+      const sequenceCSR = builtCSR({ subject: seq(set(seq(oid('2.5.4.3'), Buffer.from(value, 'hex')))) });
+      for (const preserveDN of [false, true]) {
+        await assert.rejects(
+          caSignCSR({ ...params(), csr: sequenceCSR, options: { ...withoutSubject, preserveDN } }),
+          failsAt('build subject', UnsupportedError),
+        );
+      }
+    }
+  });
+
+  // `openssl ca -preserveDN` issues the CSR's subject as it was sent; the native signer writes DER
+  test('leaves a CSR subject that is not DER to OpenSSL, with preserveDN', async () => {
+    const withoutSubject = { ...params().options };
+    delete withoutSubject.subject;
+    // a common name with a length in more bytes than needed
+    const berCSR = builtCSR({ subject: Buffer.from('300e310c300a06035504030c81026162', 'hex') });
+    await assert.rejects(
+      caSignCSR({ ...params(), csr: berCSR, options: { ...withoutSubject, preserveDN: true } }),
+      failsAt('build subject', UnsupportedError),
+    );
+    // without preserveDN, `openssl ca` writes the subject anew, as the native signer does
+    const cert = new X509Certificate((await caSignCSR({ ...params(), csr: berCSR, options: withoutSubject })).data);
+    assert.equal(cert.subject, 'CN=ab');
   });
 
   test('refuses control characters like node-openssl-cert2, without repeating the value', async () => {
@@ -452,6 +483,16 @@ describe('csrPublicKeyInfo', () => {
     }
   });
 
+  test('returns the key as OpenSSL encodes it, not as the request sent it', async () => {
+    for (const parameters of [null, Buffer.from('30800201010000', 'hex')]) {
+      const csr = rsaKeyCSR(parameters);
+      const der = Buffer.from(await csrPublicKeyInfo(csr));
+      assert.deepEqual(der, await pubkeyDER(csr));
+      // RSA's parameters are NULL
+      assert.ok(der.subarray(0, 20).includes(Buffer.from('2a864886f70d0101010500', 'hex')));
+    }
+  });
+
   test('reads CSRs with version 2 (ADR 0005)', async () => {
     const csr = await readFile(new URL('../test/corpus/csr-version-2-meraki.pem', import.meta.url), 'utf8');
     assert.deepEqual(Buffer.from(await csrPublicKeyInfo(csr)), await pubkeyDER(csr));
@@ -474,9 +515,8 @@ describe('csrPublicKeyInfo', () => {
     return `-----BEGIN CERTIFICATE REQUEST-----\n${body}\n-----END CERTIFICATE REQUEST-----\n`;
   }
 
-  test('refuses a public key info whose bytes are not the DER the signature was checked with', async () => {
-    const readFails = (err: unknown) => err instanceof SignerError && err.step === 'read CSR public key';
-    // the key BIT STRING says 1 bit is unused: @peculiar verifies with 0, so the raw bytes would be another key
+  test('reads the public key info as OpenSSL decodes it, which is what the signature is checked with', async () => {
+    // the key BIT STRING says 1 bit is unused: OpenSSL clears it, so the key is another one and the signature fails
     const unusedBits = await resignedWith((spki) => {
       const tlv = readTlv(spki, 0, spki.length, 'test');
       const key = readChildren(spki, tlv, 'test')[1]!;
@@ -484,16 +524,20 @@ describe('csrPublicKeyInfo', () => {
       copy[key.contentStart] = 1;
       return copy;
     });
-    await verifyCSR(unusedBits);
-    await assert.rejects(csrPublicKeyInfo(unusedBits), readFails);
-    // a non-minimal length (BER), which OpenSSL accepts and re-encodes
+    await assert.rejects(
+      verifyCSR(unusedBits),
+      (err: unknown) => err instanceof SignerError && err.step === 'verify CSR signature',
+    );
+    // a non-minimal length (BER), which OpenSSL accepts and re-encodes as DER
+    let original: Uint8Array = new Uint8Array();
     const berLength = await resignedWith((spki) => {
+      original = spki;
       const tlv = readTlv(spki, 0, spki.length, 'test');
       const length = tlv.end - tlv.contentStart;
       return Uint8Array.of(0x30, 0x83, 0, length >> 8, length & 0xff, ...spki.slice(tlv.contentStart));
     });
     await verifyCSR(berLength);
-    await assert.rejects(csrPublicKeyInfo(berLength), readFails);
+    assert.deepEqual(Buffer.from(await csrPublicKeyInfo(berLength)), Buffer.from(original));
   });
 
   test('refuses a CSR whose signature does not verify, and what is not a CSR', async () => {

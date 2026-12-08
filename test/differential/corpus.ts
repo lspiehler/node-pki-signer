@@ -6,6 +6,7 @@
 //   every subject key type
 // - admin overrides, CT precertificates and final certificates, OCSP, timestamp and SCEP RA service certificates
 import { readFileSync } from 'node:fs';
+import { rsaKeyCSR } from './der-builder.ts';
 import { caKeySpecs, createCA, createCSR, type IssuingCA, type KeySpec } from './fixtures.ts';
 import { platform, processOptions, type ProcessParams, type TemplateOptions } from './pkiaas-options.ts';
 import { parseCSR, type SignOptions, type SignParams } from './reference.ts';
@@ -56,6 +57,8 @@ function issuingCA(name: string): Promise<IssuingCA> {
 interface CSRSpec {
   /** a CSR from test/corpus/, instead of a new one */
   file?: string;
+  /** a CSR built byte by byte (der-builder.ts), instead of a new one */
+  built?: () => string;
   key?: string;
   subject?: string;
   config?: string[];
@@ -88,7 +91,9 @@ function corpusCase(spec: CaseSpec): CorpusCase {
         issuingCA(spec.ca ?? 'RSA-2048'),
         csrSpec.file
           ? readFileSync(new URL(`../corpus/${csrSpec.file}`, import.meta.url), 'utf8')
-          : createCSR(keySpec(csrSpec.key ?? 'RSA-2048'), csrSpec.subject ?? '/', csrSpec.config, csrSpec.attributes),
+          : csrSpec.built
+            ? csrSpec.built()
+            : createCSR(keySpec(csrSpec.key ?? 'RSA-2048'), csrSpec.subject ?? '/', csrSpec.config, csrSpec.attributes),
       ]);
       // OpenSSL 3.5 doesn't verify CSRs with a version other than v1, so pkiaas refuses them (ADR 0005)
       const csroptions = await parseCSR(csr, !csrSpec.file?.startsWith('csr-version-'));
@@ -230,6 +235,19 @@ export const corpus: CorpusCase[] = [
   // `openssl ca` 3.5 refuses them
   corpusCase({ name: 'CSR version 2 (Meraki MDM)', csr: { file: 'csr-version-2-meraki.pem' } }),
   corpusCase({ name: 'CSR version 2 (SCEP CA request)', csr: { file: 'csr-version-2-scep-ca.pem' } }),
+  // `openssl ca` issues the key as it re-encodes it (RSA parameters NULL), not as the request sent it
+  ...Object.entries({
+    'no parameters': null,
+    'an empty SEQUENCE for parameters': '3000',
+    'parameters sent as BER (indefinite length)': '30800201010000',
+    'parameters whose inside is not BER': '3003010200',
+    'context-specific parameters': 'a003020101',
+  }).map(([what, parameters]) =>
+    corpusCase({
+      name: `CSR RSA key with ${what}`,
+      csr: { built: () => rsaKeyCSR(parameters === null ? null : new Uint8Array(Buffer.from(parameters, 'hex'))) },
+    }),
+  ),
   corpusCase({
     name: 'CSR slash and backslash in subject',
     csr: { subject: '/C=US/O=Ops\\/Infra/CN=back\\\\slash', config: [] },

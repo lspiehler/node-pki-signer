@@ -1,4 +1,4 @@
-// The native parser (parseCertificate, parseCSR) against node-openssl-cert2 0.7.44's x509.parse and csr.parse: every
+// The native parser (parseCertificate, parseCSR) against node-openssl-cert2 0.7.45's x509.parse and csr.parse: every
 // CSR, CA and issued certificate of the signing corpus, and certificates and CSRs built byte by byte for encodings the
 // openssl command line can't make. The results must be identical, apart from what node-openssl-cert2 never returns
 // (unrecognized.extensions) and the deliberate differences tested in src/parse.test.ts.
@@ -84,6 +84,11 @@ const CA_ISSUERS = '1.3.6.1.5.5.7.48.2';
 const CA_REPOSITORY = '1.3.6.1.5.5.7.48.5';
 const keyUsage = (bits: number[], critical = false) =>
   extension('2.5.29.15', tagged(0x03, Buffer.from(bits)), critical);
+
+// a name with one common name whose value is these bytes (a SEQUENCE: OpenSSL keeps it as sent and prints those bytes)
+const commonNameValue = (hex: string) => seq(set(seq(oid('2.5.4.3'), Buffer.from(hex, 'hex'))));
+// ecdsa-with-SHA256 with parameters OpenSSL reads as ANY: written back as sent, or as DER (the thumbprint is over them)
+const ecdsaWith = (hex: string) => seq(oid('1.2.840.10045.4.3.2'), Buffer.from(hex, 'hex'));
 
 const certificateCases: Record<string, Parameters<typeof certificate>[0]> = {
   'subject string types': {
@@ -256,6 +261,23 @@ const certificateCases: Record<string, Parameters<typeof certificate>[0]> = {
   'two subject alternative name extensions: the last counts': {
     extensions: [san(dns('first.example')), san(dns('second.example'), otherName('1.2.9', seq()))],
   },
+  'a subject value sent as a SEQUENCE whose inside is not BER': { subject: commonNameValue('3003010200') },
+  'an issuer value sent as a SEQUENCE with an indefinite length': { issuer: commonNameValue('30800201010000') },
+  ...Object.fromEntries(
+    Object.entries({
+      'a context-specific value with a long length': '80810100',
+      'a context-specific value with a high tag number in more bytes than needed': '9f80050141',
+      'a SEQUENCE with a high tag number': '3f10020500',
+      'a SEQUENCE with an indefinite length': '30800500 0000',
+      'a SEQUENCE whose inside is not BER': '3003010200',
+      'universal tag 0': '000141',
+      'universal tag 31': '1f1f0141',
+      'universal tag 40': '1f280141',
+    }).map(([what, hex]) => [
+      `signature algorithm parameters: ${what}`,
+      { signatureAlgorithm: ecdsaWith(hex.replace(/\s/g, '')) },
+    ]),
+  ),
 };
 
 function octetsOf(hex: string) {
@@ -295,6 +317,16 @@ const csrCases: Record<string, Parameters<typeof csr>[0]> = {
   'extension request that is not a SEQUENCE': { attributes: [attribute('1.2.840.113549.1.9.14', integer('01'))] },
   'extension request with an INTEGER for a value': {
     attributes: [extensionRequest([seq(oid('2.5.29.15'), integer('01'))])],
+  },
+  'a subject value sent as a SEQUENCE whose inside is not BER': { subject: commonNameValue('3003010200') },
+  'a subject value sent as a SEQUENCE with an indefinite length': { subject: commonNameValue('30800201010000') },
+  // high tag numbers, which OpenSSL reads at an ANY
+  'attribute values with high tag numbers': {
+    attributes: [
+      attribute('1.2.3.4', Buffer.from('9f1f0141', 'hex')),
+      attribute('1.2.3.5', Buffer.from('1f1f0141', 'hex')),
+      attribute('1.2.840.113549.1.9.7', Buffer.from('bf1f020500', 'hex')),
+    ],
   },
   // OpenSSL takes PKCS #9's extension request before Microsoft's
   'both extension requests': {
@@ -387,6 +419,18 @@ describe('parse: names both refuse', () => {
       assert.ok('error' in (await referenceParse('certificate', pem)), 'node-openssl-cert2 reads it');
       assert.ok('error' in nativeParse('certificate', pem), 'the native parser reads it');
     });
+  }
+});
+
+// x509_name_ex_d2i decodes a name from at most 1 MiB
+test('parse: a name longer than 1 MiB, which both refuse', async () => {
+  const subject = seq(set(seq(oid('2.5.4.3'), text(UTF8, 'a'.repeat(1024 * 1024)))));
+  for (const [kind, pem] of [
+    ['certificate', certificate({ subject })],
+    ['csr', csr({ subject })],
+  ] as const) {
+    assert.ok('error' in (await referenceParse(kind, pem)), `node-openssl-cert2 reads the ${kind}`);
+    assert.ok('error' in nativeParse(kind, pem), `the native parser reads the ${kind}`);
   }
 });
 

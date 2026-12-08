@@ -1,6 +1,5 @@
 // Signs a CSR natively: the same certificate `openssl ca` issues through node-openssl-cert2's
 // x509.CASignCSR (ADR 0001), apart from the intended differences in ADR 0002.
-import { CertificationRequest } from '@peculiar/asn1-csr';
 import { AsnConvert, OctetString } from '@peculiar/asn1-schema';
 import {
   AuthorityKeyIdentifier,
@@ -9,6 +8,7 @@ import {
   Extensions,
   KeyIdentifier,
   SubjectKeyIdentifier,
+  SubjectPublicKeyInfo,
   TBSCertificate,
   Validity,
   Version,
@@ -20,10 +20,11 @@ import { X509Certificate, createHash, createPublicKey, randomBytes, verify, type
 import { promisify } from 'node:util';
 import { algorithmIdentifier, verifyHash } from './algorithms.ts';
 import { SignerError, UnsupportedError } from './errors.ts';
-import { readChildren, readTlv } from './der.ts';
 import { buildExtensions } from './extensions.ts';
 import { selectKey, type KeySettings } from './keys.ts';
 import type { SignParams, SignResult } from './options.ts';
+import { berChildren } from './ber.ts';
+import { readCSRPEM } from './parse.ts';
 import type { SigningKey } from './signing-key.ts';
 import { buildSubject, orderSubject } from './subject.ts';
 
@@ -58,18 +59,13 @@ function signatureBitsLeft(der: Uint8Array): number | undefined {
 }
 
 async function parseCSR(pem: string) {
-  let csr: CertificationRequest;
-  let der: Uint8Array;
-  try {
-    der = pemToDER(pem, '(?:NEW )?CERTIFICATE REQUEST', 'parse CSR');
-    csr = AsnConvert.parse(der, CertificationRequest);
-  } catch (err) {
-    if (err instanceof SignerError) throw err;
-    throw new SignerError('parse CSR', 'not a certificate request');
-  }
+  // read as `openssl ca` reads it (parse.ts), whatever its version (ADR 0005)
+  const { csr, der, info: raw } = readCSRPEM(pem);
+  // version, subject, ...: the subject as sent, which `openssl ca -preserveDN` issues
+  const sentSubjectPart = berChildren(raw, 0)[1];
+  if (!sentSubjectPart) throw new SignerError('parse CSR', 'no subject');
+  const sentSubject = raw.subarray(sentSubjectPart.start, sentSubjectPart.end);
   const info = csr.certificationRequestInfo;
-  const raw = csr.certificationRequestInfoRaw;
-  if (!raw) throw new SignerError('parse CSR', 'no certification request info');
   if (signatureBitsLeft(der) !== 0) throw new SignerError('verify CSR signature', 'the signature has unused bits');
   // `openssl ca` refuses a request whose self-signature doesn't verify
   let publicKey: KeyObject;
@@ -90,7 +86,9 @@ async function parseCSR(pem: string) {
     throw new UnsupportedError('verify CSR signature', err instanceof Error ? err.message : String(err));
   }
   if (!verified) throw new SignerError('verify CSR signature', 'the signature does not match the request');
-  return info;
+  // `openssl ca` issues the key as it encodes the key it loaded (X509_set_pubkey), not as the request sent it
+  const spki = new Uint8Array(publicKey.export({ type: 'spki', format: 'der' }));
+  return { info, spki, sentSubject };
 }
 
 /**
@@ -105,25 +103,13 @@ export async function verifyCSR(pem: string): Promise<void> {
 }
 
 /**
- * The CSR's SubjectPublicKeyInfo, as DER bytes exactly as the request holds them, after its self-signature is checked
- * as verifyCSR checks it, so the key is one the requester holds (e.g. to compare with an attested key). Rejects as
- * verifyCSR does, or with a SignerError at 'read CSR public key'. Errors never quote the CSR.
+ * The CSR's SubjectPublicKeyInfo as DER, encoded from the key its self-signature verifies with, as a certificate
+ * signed from the CSR carries it (`openssl ca` encodes the key it loaded, not the bytes the request sent), after the
+ * self-signature is checked as verifyCSR checks it, so the key is one the requester holds (e.g. to compare with an
+ * attested key). Rejects as verifyCSR does. Errors never quote the CSR.
  */
 export async function csrPublicKeyInfo(pem: string): Promise<Uint8Array> {
-  const info = await parseCSR(pem);
-  const step = 'read CSR public key';
-  const der = pemToDER(pem, '(?:NEW )?CERTIFICATE REQUEST', step);
-  // CertificationRequest { certificationRequestInfo { version, subject, subjectPKInfo, attributes }, ... }
-  const [request] = readChildren(der, readTlv(der, 0, der.length, step), step);
-  const spki = request ? readChildren(der, request, step)[2] : undefined;
-  if (!spki) throw new SignerError(step, 'no subject public key info');
-  const bytes = der.slice(spki.start, spki.end);
-  // the signature was checked with the key as @peculiar re-encodes it; bytes that differ from that (BER lengths,
-  // unused bits, trailing fields) could be another key, so only the verified encoding is returned
-  if (!equal(bytes, AsnConvert.serialize(info.subjectPKInfo))) {
-    throw new SignerError(step, 'the subject public key info is not DER');
-  }
-  return bytes;
+  return (await parseCSR(pem)).spki;
 }
 
 // the issuer's subject, which must re-encode to its exact bytes, and its key identifier
@@ -215,12 +201,12 @@ async function signTBS(tbs: TBSCertificate, key: SigningKey, issuerKey: KeyObjec
 
 export type NativeSettings = KeySettings;
 
-type CSRInfo = Awaited<ReturnType<typeof parseCSR>>;
+type CSR = Awaited<ReturnType<typeof parseCSR>>;
 type Issuer = ReturnType<typeof parseIssuer>;
 
 /** Parses and checks the CSR and the CA certificate. */
-export async function parseRequest(params: SignParams): Promise<{ info: CSRInfo; issuer: Issuer }> {
-  return { info: await parseCSR(params.csr), issuer: parseIssuer(params.ca) };
+export async function parseRequest(params: SignParams): Promise<CSR & { issuer: Issuer }> {
+  return { ...(await parseCSR(params.csr)), issuer: parseIssuer(params.ca) };
 }
 
 /** The validity from the options: startdate to enddate, or `days` from now without a startdate. */
@@ -258,7 +244,7 @@ function findControlCharacter(value: unknown, path: string): string | undefined 
 /** The TBS certificate `openssl ca` would build for this request, with the given serial and validity. */
 export function buildTBS(
   params: SignParams,
-  { info, issuer }: { info: CSRInfo; issuer: Issuer },
+  { info, spki: spkiDER, sentSubject, issuer }: CSR & { issuer: Issuer },
   algorithm: string,
   serial: ArrayBuffer,
   dates: Validity,
@@ -267,10 +253,15 @@ export function buildTBS(
   const invalid = findControlCharacter({ subject: options.subject, extensions: options.extensions }, 'options');
   if (invalid) throw new SignerError('build TBS', `control character in ${invalid}`);
   // the subject is forced from the options when they have one (`-subj`); the CSR's extensions are never copied
+  const preserveDN = options.preserveDN === true;
+  // with -preserveDN, `openssl ca` issues the CSR's subject as it was sent, BER included
+  if (!Object.hasOwn(options, 'subject') && preserveDN && !equal(AsnConvert.serialize(info.subject), sentSubject)) {
+    throw new UnsupportedError('build subject', "the CSR's subject is not DER, and preserveDN issues it as sent");
+  }
   const subject = Object.hasOwn(options, 'subject')
-    ? buildSubject(options.subject, options.preserveDN === true)
-    : orderSubject(info.subject, options.preserveDN === true);
-  const spki = info.subjectPKInfo;
+    ? buildSubject(options.subject, preserveDN)
+    : orderSubject(info.subject, preserveDN);
+  const spki = AsnConvert.parse(spkiDER, SubjectPublicKeyInfo);
   const subjectKeyIdentifier = createHash('sha1').update(new Uint8Array(spki.subjectPublicKey)).digest();
   const extensions = [
     new Extension({
