@@ -1,6 +1,6 @@
 # Differential harness
 
-Phase 0 of ADR 0001. The harness proves that a new signing path issues the same certificates as today's: node-openssl-cert2 `x509.CASignCSR` 0.7.44, the version this library pins. It signs every corpus case with both paths and compares the results. The candidate is the library's native signer, `caSignCSR` (phase 1).
+Phase 0 of ADR 0001. The harness proves that a new signing path issues the same certificates as today's: node-openssl-cert2 `x509.CASignCSR` 0.7.45, the version this library pins. It signs every corpus case with both paths and compares the results. The candidate is the library's native signer, `caSignCSR` (phase 1).
 
 Run it with `npm test`, or only the harness with `node --test test/differential/differential.test.ts` (about 15 seconds). It needs the system `openssl` 3.5 or later, because the reference path calls it.
 
@@ -35,7 +35,7 @@ Options are built the way pkiaas builds them: the CSR goes through node-openssl-
 - **CSRs** shaped like those from:
   - ACME (empty subject)
   - Intune SCEP (UPN otherName, challengePassword)
-  - MS CES (template extension, with pkiaas's leading-space OID)
+  - MS CES (template extension)
 - **Other CSR and subject cases:**
   - UTF-8 and punctuation in subjects
   - multi-valued and less common attributes
@@ -63,7 +63,7 @@ The native signer reproduces these. The intended differences are in ADR 0002.
 - **PQC digest:** with ML-DSA and SLH-DSA CAs, `sha256` gives the same certificate as `default`. OpenSSL ignores the digest.
 - **Empty usages:** SCEP RA certificates with empty key usage and extended key usage lists get neither extension.
 - **Custom AIA URLs:** `"a, b"` gives two URIs, with the space trimmed.
-- **MS CES template OID:** the leading-space form (`' 1.3.6.1.4.1.311.21.7'`) is accepted.
+- **Refused options (0.7.45):** a `customOIDs` OID that isn't a dotted OID exactly as given (a leading space, a name, `$ENV::…`, a number); the OID of an extension set with its own option (keyUsage, subjectAltName, basicConstraints, crlDistributionPoints, certificatePolicies, extendedKeyUsage, authorityInfoAccess, tlsfeature); a key identifier, which every certificate gets; a `startdate` without an `enddate`; and an `enddate` that isn't after the `startdate` in whole seconds. The MS CES corpus case passes its template OID without the leading space the retired legacy CES sent (`' 1.3.6.1.4.1.311.21.7'`), which 0.7.45 refuses. Dates given as strings without a time zone are read as local time by node-openssl-cert2 and as UTC by the native signer (ADR 0002), so on a host that isn't on UTC the two can disagree on whether such an `enddate` is after the `startdate`; `Date` objects and strings with `Z` agree.
 - **Refused values (0.7.37):** a control character anywhere in the subject or extensions, and a `hash` with anything but letters, digits, `_` and `-` (so `'sha256 '`). `$`, `#`, quotes and backslashes are escaped in `openssl.cnf`, so they come out literally instead of expanding `$ENV::NAME` or cutting the value.
 
 ## Quirks found

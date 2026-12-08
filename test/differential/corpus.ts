@@ -210,7 +210,7 @@ export const corpus: CorpusCase[] = [
   corpusCase({
     name: 'CSR MS CES (template extension)',
     csr: { subject: '/CN=WS01.corp.example.com', config: [`1.3.6.1.4.1.311.21.7 = DER:${cesTemplateDER}`] },
-    process: { templateOID: { OID: ' 1.3.6.1.4.1.311.21.7', value: `DER:${cesTemplateDER}` } },
+    process: { templateOID: { OID: '1.3.6.1.4.1.311.21.7', value: `DER:${cesTemplateDER}` } },
   }),
   corpusCase({
     name: 'CSR UTF-8 subject',
@@ -652,6 +652,38 @@ export const corpus: CorpusCase[] = [
       o.startdate = new Date('1940-01-01T00:00:00Z');
       o.enddate = new Date('1941-01-01T00:00:00Z');
     },
+    // node-openssl-cert2 0.7.45: options it now refuses
+    'startdate without an enddate': (o) => {
+      o.startdate = new Date(now.getTime() - 60 * 1000);
+      delete o.enddate;
+    },
+    'enddate before the startdate': (o) => {
+      o.startdate = new Date(now.getTime());
+      o.enddate = new Date(now.getTime() - 60 * 1000);
+    },
+    'enddate in the same second as the startdate': (o) => {
+      const second = Math.floor(now.getTime() / 1000) * 1000;
+      o.startdate = new Date(second + 100);
+      o.enddate = new Date(second + 900);
+    },
+    'customOID with a space before the OID': (o) =>
+      (o.extensions = { ...o.extensions, customOIDs: [{ OID: ' 1.2.3.4', value: 'ASN1:NULL' }] }),
+    'customOID named, not dotted': (o) =>
+      (o.extensions = { ...o.extensions, customOIDs: [{ OID: 'nsComment', value: 'ASN1:NULL' }] }),
+    'customOID an environment variable': (o) =>
+      (o.extensions = { ...o.extensions, customOIDs: [{ OID: '$ENV::HOME', value: 'ASN1:NULL' }] }),
+    'customOID a number': (o) => (o.extensions = { ...o.extensions, customOIDs: [{ OID: 1.2, value: 'ASN1:NULL' }] }),
+    'customOID keyUsage': (o) =>
+      (o.extensions = { ...o.extensions, customOIDs: [{ OID: '2.5.29.15', value: 'DER:03:02:05:A0' }] }),
+    'customOID extendedKeyUsage': (o) =>
+      (o.extensions = {
+        ...o.extensions,
+        customOIDs: [{ OID: '2.5.29.37', value: 'DER:30:0A:06:08:2B:06:01:05:05:07:03:01' }],
+      }),
+    'customOID authorityKeyIdentifier': (o) =>
+      (o.extensions = { ...o.extensions, customOIDs: [{ OID: '2.5.29.35', value: 'DER:30:00' }] }),
+    'customOID tlsfeature': (o) =>
+      (o.extensions = { ...o.extensions, customOIDs: [{ OID: '1.3.6.1.5.5.7.1.24', value: 'DER:30:03:02:01:05' }] }),
   } satisfies Record<string, (o: SignOptions) => unknown>).map(([name, adjust]) => corpusCase({ name, adjust })),
   corpusCase({
     name: 'CSR subject CN first, without a subject',

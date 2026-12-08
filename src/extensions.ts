@@ -240,13 +240,51 @@ function hexBytes(hex: string): ArrayBuffer {
   return new Uint8Array(Buffer.from(digits, 'hex')).buffer;
 }
 
+// node-openssl-cert2 (0.7.45) writes a customOIDs OID as an openssl.cnf key, as it is given, so it takes only a dotted
+// OID: a name or anything else could set another extension or expand $ENV::NAME
+const dottedOID = /^[0-2](\.(0|[1-9][0-9]*))+$/;
+
+// the extensions written from options of their own: a customOIDs entry would add a second copy, or replace the one the
+// options describe
+const OWN_OPTION_OIDS: Record<string, string> = {
+  '2.5.29.15': 'keyUsage',
+  '2.5.29.17': 'subjectAltName (SANs)',
+  '2.5.29.19': 'basicConstraints',
+  '2.5.29.31': 'crlDistributionPoints',
+  '2.5.29.32': 'certificatePolicies (policies)',
+  '2.5.29.37': 'extendedKeyUsage',
+  '1.3.6.1.5.5.7.1.1': 'authorityInfoAccess',
+  [id_pe_tlsfeature]: 'tlsfeature',
+};
+
+// the key identifiers every certificate gets
+const KEY_IDENTIFIER_OIDS: Record<string, string> = {
+  '2.5.29.14': 'subjectKeyIdentifier',
+  '2.5.29.35': 'authorityKeyIdentifier',
+};
+
 // the `OID=value` lines of customOIDs: [critical,]DER:<hex> or [critical,]ASN1:<type>[:<text>]
 function customOID(value: unknown): Extension {
-  const { OID, value: setting } = (value ?? {}) as { OID?: unknown; value?: unknown };
-  if (typeof OID !== 'string' || typeof setting !== 'string') {
-    throw new SignerError(step, 'customOIDs need an OID and a value');
+  const { OID: oid, value: setting } = (value ?? {}) as { OID?: unknown; value?: unknown };
+  if (typeof oid !== 'string' || !dottedOID.test(oid)) {
+    throw new SignerError(
+      step,
+      `customOIDs OID ${JSON.stringify(oid)} is not a dotted OID such as 1.3.6.1.4.1.311.20.2`,
+    );
   }
-  const oid = OID.trim();
+  if (Object.hasOwn(OWN_OPTION_OIDS, oid)) {
+    throw new SignerError(
+      step,
+      `customOIDs OID ${oid} is the ${OWN_OPTION_OIDS[oid] ?? ''} extension, which is set with its own option`,
+    );
+  }
+  if (Object.hasOwn(KEY_IDENTIFIER_OIDS, oid)) {
+    throw new SignerError(
+      step,
+      `customOIDs OID ${oid} is the ${KEY_IDENTIFIER_OIDS[oid] ?? ''} extension, which every certificate gets from its key`,
+    );
+  }
+  if (typeof setting !== 'string') throw new SignerError(step, 'customOIDs need an OID and a value');
   if (!isOID(oid)) throw new UnsupportedError(step, `customOIDs OID ${oid}`);
   const match = /^(critical\s*,\s*)?(DER|ASN1):(.*)$/s.exec(setting.trim());
   if (!match) throw new UnsupportedError(step, `customOIDs value for ${oid}`);

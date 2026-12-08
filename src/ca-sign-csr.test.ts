@@ -108,6 +108,23 @@ describe('caSignCSR', () => {
     await assert.rejects(caSignCSR(params({ days: 9999999 })), failsAt('build TBS'));
   });
 
+  test('refuses a startdate without an enddate after it, as node-openssl-cert2 does', async () => {
+    const startdate = new Date(Date.UTC(2026, 0, 1));
+    const refused = async (options: Parameters<typeof params>[0], reason: string) => {
+      await assert.rejects(caSignCSR(params(options)), (err: unknown) => {
+        assert.ok(failsAt('build TBS')(err));
+        assert.ok(!(err instanceof UnsupportedError), 'a refusal, not a fallback');
+        assert.match(String(err), new RegExp(reason));
+        return true;
+      });
+    };
+    await refused({ startdate }, 'startdate needs an enddate');
+    await refused({ startdate, enddate: startdate }, 'enddate must be after startdate');
+    // whole seconds, as the certificate gets them
+    await refused({ startdate, enddate: new Date(startdate.getTime() + 999) }, 'enddate must be after startdate');
+    await refused({ startdate, enddate: new Date(startdate.getTime() - 1000) }, 'enddate must be after startdate');
+  });
+
   test('returns the serial number as upper-case hex', async () => {
     const result = await caSignCSR(params());
     assert.equal(result.serial, new X509Certificate(result.data).serialNumber);
@@ -309,6 +326,49 @@ describe('caSignCSR', () => {
   test('leaves a permanent identifier with a lone surrogate to OpenSSL', async () => {
     await assert.rejects(
       caSignCSR(params({ extensions: { SANs: { permanentIdentifier: ['\ud800abc'] } } })),
+      failsAt('build extensions', UnsupportedError),
+    );
+  });
+
+  test('refuses customOIDs node-openssl-cert2 refuses, naming the reason', async () => {
+    const refused = async (OID: unknown, reason: string) => {
+      const customOIDs = [{ OID, value: 'DER:05:00' }];
+      await assert.rejects(caSignCSR(params({ extensions: { customOIDs } })), (err: unknown) => {
+        assert.ok(failsAt('build extensions')(err), String(err));
+        assert.ok(!(err instanceof UnsupportedError), 'a refusal, not a fallback');
+        assert.ok(String(err).includes(reason), String(err));
+        return true;
+      });
+    };
+    // the OID is an openssl.cnf key there: only a dotted OID, as given
+    for (const OID of [' 1.2.3.4', '1.2.3.4 ', 'nsComment', '$ENV::HOME', '1.02.3', '1', 1.2, undefined]) {
+      await refused(OID, `customOIDs OID ${JSON.stringify(OID)} is not a dotted OID such as 1.3.6.1.4.1.311.20.2`);
+    }
+    const ownOption = {
+      '2.5.29.15': 'keyUsage',
+      '2.5.29.17': 'subjectAltName (SANs)',
+      '2.5.29.19': 'basicConstraints',
+      '2.5.29.31': 'crlDistributionPoints',
+      '2.5.29.32': 'certificatePolicies (policies)',
+      '2.5.29.37': 'extendedKeyUsage',
+      '1.3.6.1.5.5.7.1.1': 'authorityInfoAccess',
+      '1.3.6.1.5.5.7.1.24': 'tlsfeature',
+    };
+    for (const [OID, name] of Object.entries(ownOption)) {
+      await refused(OID, `customOIDs OID ${OID} is the ${name} extension, which is set with its own option`);
+    }
+    const keyIdentifiers = { '2.5.29.14': 'subjectKeyIdentifier', '2.5.29.35': 'authorityKeyIdentifier' };
+    for (const [OID, name] of Object.entries(keyIdentifiers)) {
+      await refused(OID, `customOIDs OID ${OID} is the ${name} extension, which every certificate gets from its key`);
+    }
+    // an entry that is null, as node-openssl-cert2 refuses it
+    await assert.rejects(
+      caSignCSR(params({ extensions: { customOIDs: [null] } })),
+      (err: unknown) => failsAt('build extensions')(err) && !(err instanceof UnsupportedError),
+    );
+    // dotted, but against X.660: left to OpenSSL, as before
+    await assert.rejects(
+      caSignCSR(params({ extensions: { customOIDs: [{ OID: '1.40.1', value: 'DER:05:00' }] } })),
       failsAt('build extensions', UnsupportedError),
     );
   });

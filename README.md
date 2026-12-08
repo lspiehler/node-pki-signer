@@ -44,7 +44,7 @@ What falls back:
 - **Forced** by `forceOpenSSL`.
 - **Unexpected errors** in the native path, so a bug there doesn't stop issuance.
 
-A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token or KMS key that isn't the CA's, a CSR whose signature doesn't verify, a subject OpenSSL would refuse) doesn't fall back, because OpenSSL refuses it too. Fallback reasons never contain keys, passphrases, PINs or CSRs. Requests that fall back get node-openssl-cert2's old subject and date behaviour (ADR 0002).
+A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token or KMS key that isn't the CA's, a CSR whose signature doesn't verify, a subject OpenSSL would refuse, `customOIDs` and dates node-openssl-cert2 0.7.45 refuses, since 0.5.3) doesn't fall back, because OpenSSL refuses it too. Fallback reasons never contain keys, passphrases, PINs or CSRs. Requests that fall back get node-openssl-cert2's old subject and date behaviour (ADR 0002).
 
 ### Permanent identifier SANs
 
@@ -54,7 +54,7 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without a subject or whose subject has only attributes outside the signing policy, without `preserveDN`), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
 
-`extensions.SANs.critical` sets the flag yourself, as `keyUsage`'s `critical` does: `true` makes the subjectAltName critical and `false` non-critical, whatever the subject (since 0.5.2, as node-openssl-cert2 0.7.44). Left out, the flag is automatic as above. **`false` with an empty subject breaks RFC 5280 4.2.1.6**, which requires the subjectAltName to be critical then; it is allowed so a caller can issue such a certificate on purpose. `critical` is a setting, not a name type: SANs with only `critical` and no names add no subjectAltName, as empty SANs don't. A value that isn't `true` or `false` (e.g. `'true'`, `1`, `null`) is refused (`SignerError`, step `build extensions`). node-openssl-cert2 takes the same option since 0.7.44, the version this release pins, so requests that fall back get the same flag.
+`extensions.SANs.critical` sets the flag yourself, as `keyUsage`'s `critical` does: `true` makes the subjectAltName critical and `false` non-critical, whatever the subject (since 0.5.2, as node-openssl-cert2 0.7.44). Left out, the flag is automatic as above. **`false` with an empty subject breaks RFC 5280 4.2.1.6**, which requires the subjectAltName to be critical then; it is allowed so a caller can issue such a certificate on purpose. `critical` is a setting, not a name type: SANs with only `critical` and no names add no subjectAltName, as empty SANs don't. A value that isn't `true` or `false` (e.g. `'true'`, `1`, `null`) is refused (`SignerError`, step `build extensions`). node-openssl-cert2 takes the same option since 0.7.44 (this release pins 0.7.45), so requests that fall back get the same flag.
 
 ```js
 options.extensions = { SANs: { critical: true, DNS: ['example.com'] } };

@@ -36,6 +36,22 @@ const referenceRejects = new Set<string>([
   'pathlen 1e21',
   'days 0',
   'days -5',
+  // node-openssl-cert2 0.7.45 refuses a customOIDs OID that isn't dotted, or that its own options or every
+  // certificate set, and a startdate without an enddate after it
+  'customOID basicConstraints',
+  'customOID subjectKeyIdentifier',
+  'customOID subjectAltName',
+  'customOID with a space before the OID',
+  'customOID named, not dotted',
+  'customOID an environment variable',
+  'customOID a number',
+  'customOID keyUsage',
+  'customOID extendedKeyUsage',
+  'customOID authorityKeyIdentifier',
+  'customOID tlsfeature',
+  'startdate without an enddate',
+  'enddate before the startdate',
+  'enddate in the same second as the startdate',
   // SANs.critical must be a boolean
   'SANs critical a string',
   'SANs critical a number',
