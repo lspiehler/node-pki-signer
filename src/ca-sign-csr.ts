@@ -229,10 +229,15 @@ export function validity(options: SignParams['options']): Validity {
   if (!options.startdate && options.days !== undefined && !(options.days > 0)) {
     throw new SignerError('build TBS', 'days must be more than 0');
   }
+  // node-openssl-cert2 (0.7.45) refuses a startdate without an enddate, which would end the certificate as it starts
+  if (options.startdate && !options.enddate) throw new SignerError('build TBS', 'startdate needs an enddate');
   const startdate = options.startdate ? date(options.startdate, 'startdate') : date(undefined, 'startdate');
   const enddate = options.startdate
     ? date(options.enddate, 'enddate')
     : date(startdate.getTime() + (options.days ?? 365) * day, 'enddate');
+  // and an enddate that isn't after the startdate, in whole seconds, as the certificate gets them
+  if (options.startdate && enddate.getTime() <= startdate.getTime())
+    throw new SignerError('build TBS', 'enddate must be after startdate');
   return new Validity({ notBefore: startdate, notAfter: enddate });
 }
 
