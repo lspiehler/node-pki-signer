@@ -141,17 +141,19 @@ export interface NameEntry {
   rdn: number;
 }
 
-/** A name's attributes in the order they are encoded. */
-export function readName(der: Uint8Array, name: Tlv, step: string): NameEntry[] {
-  return readChildren(der, name, step).flatMap((rdn, index) =>
+/** A name's attributes in the order they are encoded; `text` reads the value of the attribute at `index`. */
+export function readName(
+  der: Uint8Array,
+  name: Tlv,
+  step: string,
+  text: (value: Tlv, index: number) => string = (value) => nameValue(der, value, step),
+): NameEntry[] {
+  let index = 0;
+  return readChildren(der, name, step).flatMap((rdn, rdnIndex) =>
     readChildren(der, rdn, step).map((attribute) => {
       const [type, value] = readChildren(der, attribute, step);
       if (!type || !value || type.tag !== 0x06) throw new SignerError(step, 'invalid name attribute');
-      return {
-        oid: readOid(der, type, step),
-        value: nameValue(der, value, step),
-        rdn: index,
-      };
+      return { oid: readOid(der, type, step), value: text(value, index++), rdn: rdnIndex };
     }),
   );
 }

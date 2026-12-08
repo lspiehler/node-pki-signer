@@ -1,6 +1,7 @@
 // Writes src/openssl-objects.ts from the system openssl: every OID it knows, with its short and long name
-// (`openssl list -objects`), and the order size of every named EC curve (`openssl ecparam`). The parser shows OIDs by
-// these names and EC key sizes as OpenSSL's -text output does. Rerun it when the OpenSSL that node-openssl-cert2 runs
+// (`openssl list -objects`), the order size of every named EC curve (`openssl ecparam`), and the cipher names it
+// looks up (`openssl list -cipher-algorithms`). The parser shows OIDs by these names and EC key sizes as OpenSSL's
+// -text output does, and knows which PEM encryption headers make OpenSSL ask for a pass phrase. Rerun it when the OpenSSL that node-openssl-cert2 runs
 // changes version: npm run openssl-objects
 import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -8,10 +9,11 @@ import { promisify } from 'node:util';
 
 const run = async (args: string[]) =>
   (await promisify(execFile)('openssl', args, { maxBuffer: 16 * 1024 * 1024 })).stdout;
-const [version, list, curveList] = await Promise.all([
+const [version, list, curveList, cipherList] = await Promise.all([
   run(['version']),
   run(['list', '-objects']),
   run(['ecparam', '-list_curves']),
+  run(['list', '-cipher-algorithms']),
 ]);
 
 const objects: string[] = [];
@@ -38,6 +40,18 @@ const curves = await Promise.all(
   }),
 );
 
+// EVP_get_cipherbyname: a legacy cipher name or alias, or another name of the same provided algorithm; case is ignored
+const [legacy = '', provided = ''] = cipherList.split(/^Provided:$/m);
+const cipherNames = new Set<string>();
+for (const line of legacy.split('\n')) {
+  for (const name of line.trim().split(' => ')) if (name && name !== 'Legacy:') cipherNames.add(name.toLowerCase());
+}
+for (const match of provided.matchAll(/^\s*\{ (.+) \} @/gm)) {
+  const names = (match[1] ?? '').split(', ').map((name) => name.toLowerCase());
+  if (names.some((name) => cipherNames.has(name))) for (const name of names) cipherNames.add(name);
+}
+const ciphers = [...cipherNames].sort().map((name) => `  ${JSON.stringify(name)},`);
+
 await writeFile(
   new URL('../src/openssl-objects.ts', import.meta.url),
   [
@@ -53,6 +67,11 @@ await writeFile(
     ...curves,
     '};',
     '',
+    '// the cipher names OpenSSL looks up (EVP_get_cipherbyname), lower case',
+    'export const OPENSSL_CIPHERS: ReadonlySet<string> = new Set([',
+    ...ciphers,
+    ']);',
+    '',
   ].join('\n'),
 );
-console.log(`${objects.length} objects, ${curves.length} curves`);
+console.log(`${objects.length} objects, ${curves.length} curves, ${ciphers.length} cipher names`);

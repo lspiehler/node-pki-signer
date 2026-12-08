@@ -40,7 +40,7 @@ signer.x509.CASignCSR({ csr, options, ca, key, password }, (err, crt) => {
 
 What falls back:
 
-- **Not supported natively** (`UnsupportedError`): hashes and key types outside the allowlist, libkmsp11 keys without `kms.keyVersion`, a missing pkcs11js or @google-cloud/kms, a CA certificate the library can't re-encode exactly, and values its ASN.1 libraries can't encode (see `docs/upstream-issues.md`, dates before 1950, lone surrogates, and a `pathlen` that isn't a safe integer).
+- **Not supported natively** (`UnsupportedError`): hashes and key types outside the allowlist, libkmsp11 keys without `kms.keyVersion`, a missing pkcs11js or @google-cloud/kms, a CA certificate the library can't re-encode exactly, a CSR subject issued without a `subject` option that holds a value sent as a SEQUENCE, or with `preserveDN` isn't DER (since 0.5.4), and values its ASN.1 libraries can't encode (see `docs/upstream-issues.md`, dates before 1950, lone surrogates, and a `pathlen` that isn't a safe integer).
 - **Forced** by `forceOpenSSL`.
 - **Unexpected errors** in the native path, so a bug there doesn't stop issuance.
 
@@ -101,11 +101,11 @@ try {
 }
 ```
 
-`csrPublicKeyInfo(pem)` checks the self-signature the same way and returns the CSR's SubjectPublicKeyInfo as DER bytes (a `Uint8Array`), exactly as the request holds them, for a caller that compares the requester's key with another, such as an attested key (since 0.4.3). It rejects as `verifyCSR` does, and with a `SignerError` at step `read CSR public key` when the key's bytes aren't the DER the signature was checked with (a BER length, unused bits, extra fields), since those bytes could stand for another key.
+`csrPublicKeyInfo(pem)` checks the self-signature the same way and returns the CSR's SubjectPublicKeyInfo as DER bytes (a `Uint8Array`), for a caller that compares the requester's key with another, such as an attested key (since 0.4.3). Since 0.5.4 these are the bytes of the key as OpenSSL encodes it, as a certificate signed from the CSR carries it, not the bytes the request sent: a request sent as BER, or an RSA key whose parameters aren't NULL, gives the same DER as `openssl req -pubkey` (before, such key info was refused or returned as sent). It rejects as `verifyCSR` does; unused bits in the key's BIT STRING are cleared, as OpenSSL clears them, so such a key no longer matches the signature.
 
 ### Parsing certificates and CSRs
 
-`parseCertificate(pem)` and `parseCSR(pem)` return what node-openssl-cert2's `x509.parse` and `csr.parse` return in `data` (0.7.41: `extensions`, `subject`, `subjectList`, `attributes`, `unrecognized`), without an `openssl` process (since 0.5.0, ADR 0007). They are synchronous. Extensions node-openssl-cert2 doesn't return come back in `unrecognized.extensions` as `{oid, critical, der}`, the value's DER in hex. Parsed SANs don't carry the subjectAltName's critical flag (see below). `parseCSR` doesn't check the CSR's signature; `verifyCSR` does.
+`parseCertificate(pem)` and `parseCSR(pem)` return what node-openssl-cert2's `x509.parse` and `csr.parse` return in `data` (0.7.41: `extensions`, `subject`, `subjectList`, `attributes`, `unrecognized`), without an `openssl` process (since 0.5.0, ADR 0007). They are synchronous. Extensions node-openssl-cert2 doesn't return come back in `unrecognized.extensions` as `{oid, critical, der}`, the value's DER in hex. Parsed SANs don't carry the subjectAltName's critical flag (see below). `parseCSR` doesn't check the CSR's signature; `verifyCSR` does. Since 0.5.4 every function here reads its input as OpenSSL 3.5 does: the PEM as `openssl req` (CSRs) and `openssl x509` (certificates) read it from standard input, and BER (indefinite and long lengths, strings sent in pieces) where OpenSSL's decoder takes it. What OpenSSL refuses is refused; ADR 0007 lists the few known differences (an encrypted certificate block, a Microsoft key blob header, input over the DER reader's limits, DER that isn't ASCII).
 
 ```js
 const { parseCSR, SignerError } = require('node-pki-signer');

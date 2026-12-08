@@ -120,9 +120,24 @@ const policyOIDs = policyOrder.map((name) => attributes[name]?.oid);
  * A CSR's subject as `openssl ca` issues it without `-subj`: one attribute per RDN (a multi-valued RDN is
  * split), in signing_policy order, repeated attributes in their given order; or as it is with preserveDN.
  * Attributes outside the policy are left out (ADR 0002): the CA's profile decides what the subject holds.
+ * Throws an UnsupportedError for a value sent as a SEQUENCE, which OpenSSL copies byte for byte.
  */
 export function orderSubject(subject: Name, preserveDN = false): Name {
-  if (preserveDN) return subject;
+  const ordered = preserveDN ? subject : policyOrdered(subject);
+  for (const attribute of ordered.flatMap((rdn) => [...rdn])) {
+    // `openssl ca` copies a SEQUENCE value as it was sent, which ber.ts may have re-encoded for the DER readers
+    const value = attribute.value.anyValue;
+    if (value && new Uint8Array(value)[0] === SEQUENCE) {
+      const name = subjectAttributeName(attribute.type) ?? attribute.type;
+      throw new UnsupportedError('build subject', `the CSR's ${name} is an ASN.1 SEQUENCE`);
+    }
+  }
+  return ordered;
+}
+
+const SEQUENCE = 0x30;
+
+function policyOrdered(subject: Name): Name {
   const ranked = [...subject].flatMap((rdn) =>
     [...rdn].flatMap((attribute) => {
       const rank = policyOIDs.indexOf(attribute.type);

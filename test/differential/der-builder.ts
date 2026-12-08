@@ -4,9 +4,10 @@
 import * as asn1js from 'asn1js';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { derToPEM } from '../../src/ca-sign-csr.ts';
-import { encodeTlv } from '../../src/der.ts';
+import { encodeTlv, readChildren, readTlv, tlvBytes } from '../../src/der.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const rsaKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const ownKey = new Uint8Array(publicKey.export({ type: 'spki', format: 'der' }));
 
 export const seq = (...items: Uint8Array[]) => encodeTlv(0x30, ...items);
@@ -98,4 +99,26 @@ export function csr(spec: CSRSpec = {}): string {
     tagged(0xa0, ...(spec.attributes ?? [])),
   );
   return derToPEM(signed(info), 'CERTIFICATE REQUEST');
+}
+
+/**
+ * A CSR for an RSA key whose AlgorithmIdentifier has `parameters` (the TLV, or none for null), signed with the key so
+ * the signature verifies: OpenSSL loads such a key and re-encodes it with NULL parameters.
+ */
+export function rsaKeyCSR(parameters: Uint8Array | null, subject = cn('rsa.example')): string {
+  const spki = new Uint8Array(rsaKey.publicKey.export({ type: 'spki', format: 'der' }));
+  // SEQUENCE { SEQUENCE { rsaEncryption, NULL }, BIT STRING }
+  const [algorithm, key] = readChildren(spki, readTlv(spki, 0, spki.length, 'test'), 'test');
+  if (!algorithm || !key) throw new Error('no RSA key');
+  const [rsaEncryption] = readChildren(spki, algorithm, 'test');
+  if (!rsaEncryption) throw new Error('no RSA key');
+  const info = seq(
+    integer('00'),
+    subject,
+    seq(seq(tlvBytes(spki, rsaEncryption), ...(parameters ? [parameters] : [])), tlvBytes(spki, key)),
+    tagged(0xa0),
+  );
+  const signature = sign('sha256', info, rsaKey.privateKey);
+  const sha256WithRSA = seq(oid('1.2.840.113549.1.1.11'), encodeTlv(0x05));
+  return derToPEM(seq(info, sha256WithRSA, encodeTlv(0x03, Buffer.from([0]), signature)), 'CERTIFICATE REQUEST');
 }
