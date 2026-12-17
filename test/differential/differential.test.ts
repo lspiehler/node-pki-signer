@@ -56,6 +56,18 @@ const referenceRejects = new Set<string>([
   'SANs critical a string',
   'SANs critical a number',
   'SANs critical null',
+  // OpenSSL refuses an empty or unreadable list of notice numbers; node-openssl-cert2 can't join a string or read a
+  // null notice
+  'policy userNotice noticeNumbers empty',
+  'policy userNotice noticeNumbers empty without an organization',
+  'policy userNotice noticeNumbers a string',
+  'policy userNotice noticeNumbers 1.5',
+  'policy userNotice noticeNumbers 1e21',
+  'policy userNotice null notice',
+  'policy userNotice undefined notice',
+  'policy userNotice control character',
+  'policy userNotice null notice on a policy without an identifier',
+  'policy userNotice noticeNumbers a string on a policy without an identifier',
 ]);
 
 // cases the native signer leaves to OpenSSL (UnsupportedError): createSigner falls back and issues the
@@ -68,6 +80,20 @@ const fallsBack = new Set<string>([
   'subject with a lone surrogate',
   // SANs.critical with a hash the native signer leaves to OpenSSL
   'SANs critical true, falls back (hash SHA256)',
+  // policy user notices OpenSSL encodes oddly (an invalid organization tag, UTF-8 bytes in a BMPString) or that
+  // node-openssl-cert2 writes as text or loops over although they aren't the documented shape
+  'policy userNotice noticeNumbers without an organization',
+  'policy userNotice noticeNumbers as hex text',
+  'policy userNotice BMP explicitText',
+  'policy userNotice BMPSTRING explicitText',
+  'policy userNotice noticeNumbers 2^53',
+  'policy userNotice empty organization with noticeNumbers',
+  'policy userNotice a string',
+  'policy userNotice explicitText a number',
+  'policy userNotice organization a number',
+  'policy userNotice an object',
+  'policy userNotice a string notice',
+  'policy userNotice UTF8 explicitText with a lone surrogate',
 ]);
 
 // ADR 0005: CSRs with a version other than v1, which the reference refuses and the candidate signs
@@ -129,6 +155,8 @@ describe('differential: reference against candidate', { concurrency: availablePa
         }
         const shadow = await shadowCASignCSR(params, referencePEM);
         assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
+        // an UnsupportedError naming its step, not an unexpected error that shadow mode also reports as unsupported
+        assert.notEqual(shadow.step, 'native signer', JSON.stringify(shadow));
         assert.equal(shadow.signature, 'valid', 'shadow signature');
         return;
       }

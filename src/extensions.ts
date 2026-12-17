@@ -29,6 +29,7 @@ import {
   id_ce_subjectAltName,
   id_pe_authorityInfoAccess,
   id_qt_csp,
+  id_qt_unotice,
 } from '@peculiar/asn1-x509';
 import * as asn1js from 'asn1js';
 import { isIP } from 'node:net';
@@ -199,16 +200,87 @@ function crlDistributionPoints(value: unknown): Extension | undefined {
   return extension(id_ce_cRLDistributionPoints, false, der(new CRLDistributionPoints([point])));
 }
 
+// explicitText as OpenSSL 3.5 reads it (v3_cpols.c displaytext_str2tag): a VisibleString unless the text before the
+// first colon names another type, which is then cut off; the bytes are copied as they are, with no length limit
+function explicitText(text: string): asn1js.BaseBlock {
+  const colon = text.indexOf(':');
+  const prefix = colon < 0 ? '' : text.slice(0, colon);
+  const rest = text.slice(colon + 1);
+  if (prefix === 'UTF8' || prefix === 'UTF8String') {
+    // asn1js can't encode a lone surrogate; node-openssl-cert2 writes U+FFFD into the config
+    if (!rest.isWellFormed()) throw new UnsupportedError(step, 'policy userNotice explicitText with a lone surrogate');
+    return new asn1js.Utf8String({ value: rest });
+  }
+  // OpenSSL copies the UTF-8 bytes into a BMPString, which then isn't UCS-2
+  if (prefix === 'BMP' || prefix === 'BMPSTRING')
+    throw new UnsupportedError(step, 'policy userNotice BMP explicitText');
+  return new asn1js.VisibleString({ value: ia5(prefix === 'VISIBLE' || prefix === 'VISIBLESTRING' ? rest : text) });
+}
+
+// One userNotice qualifier (RFC 5280 4.2.1.4), as node-openssl-cert2 writes {explicitText, organization, noticeNumbers}
+// into a notice section for OpenSSL: empty values are left out, and the organization is an IA5String (ia5org). OpenSSL
+// refuses an empty list of numbers, but takes an organization without numbers and issues an empty list.
+function userNoticeDER(notice: unknown): ArrayBuffer {
+  if (!notice || typeof notice !== 'object') {
+    throw new UnsupportedError(step, 'policy userNotice that is not an object');
+  }
+  const { explicitText: text, organization, noticeNumbers } = notice as Record<string, unknown>;
+  const numbers = noticeNumbers ? list(noticeNumbers, 'policy userNotice noticeNumbers') : [];
+  if (noticeNumbers && numbers.length === 0) {
+    throw new SignerError(step, 'policy userNotice noticeNumbers must not be empty');
+  }
+  const fields: asn1js.BaseBlock[] = [];
+  if (organization) {
+    // node-openssl-cert2 writes any value as text
+    if (typeof organization !== 'string') throw new UnsupportedError(step, 'policy userNotice organization');
+    // Array.from, not map: a hole in the list is a value to check, not one to skip
+    const integers = Array.from(numbers, (n) => {
+      // OpenSSL reads strings such as 0x10 as numbers, and JavaScript writes 1e21 as 1e+21
+      if (!Number.isSafeInteger(n)) throw new UnsupportedError(step, `policy userNotice noticeNumbers ${String(n)}`);
+      return asn1js.Integer.fromBigInt(BigInt(n as number));
+    });
+    fields.push(
+      new asn1js.Sequence({
+        value: [new asn1js.IA5String({ value: ia5(organization) }), new asn1js.Sequence({ value: integers })],
+      }),
+    );
+  } else if (noticeNumbers) {
+    // OpenSSL 3.5 encodes the missing organization as an invalid tag instead of refusing it
+    throw new UnsupportedError(step, 'policy userNotice noticeNumbers without an organization');
+  }
+  if (text) {
+    if (typeof text !== 'string') throw new UnsupportedError(step, 'policy userNotice explicitText');
+    fields.push(explicitText(text));
+  }
+  return new asn1js.Sequence({ value: fields }).toBER();
+}
+
+// node-openssl-cert2 writes the notice sections of every policy, also of one it leaves out for having no identifier,
+// and refuses the request where writing them throws: a missing notice, or noticeNumbers it can't join
+function refuseUnwritableNotices(userNotice: unknown): void {
+  if (!Array.isArray(userNotice)) return;
+  for (const notice of userNotice) {
+    if (notice === null || notice === undefined) {
+      throw new SignerError(step, 'policy userNotice entries must be objects');
+    }
+    const { noticeNumbers } = notice as Record<string, unknown>;
+    if (noticeNumbers && !Array.isArray(noticeNumbers)) {
+      throw new SignerError(step, 'policy userNotice noticeNumbers must be a list');
+    }
+  }
+}
+
 function policies(value: unknown): Extension | undefined {
   const information: PolicyInformation[] = [];
   for (const policy of list(value, 'policies')) {
     const { policyIdentifier, CPS, userNotice } = (policy ?? {}) as Record<string, unknown>;
+    refuseUnwritableNotices(userNotice);
     if (!policyIdentifier) continue;
     if (typeof policyIdentifier !== 'string' || !isOID(policyIdentifier)) {
       throw new UnsupportedError(step, `policy identifier ${JSON.stringify(policyIdentifier)}`);
     }
-    if (userNotice) throw new UnsupportedError(step, 'policy user notices');
     const cps = CPS ? (typeof CPS === 'string' ? [CPS] : list(CPS, 'CPS')) : [];
+    // node-openssl-cert2 writes the CPS lines before the userNotice lines, and OpenSSL keeps the config's order
     const qualifiers = cps.map((url) => {
       const text = uri(url, 'CPS').uniformResourceIdentifier ?? '';
       return new PolicyQualifierInfo({
@@ -216,6 +288,15 @@ function policies(value: unknown): Extension | undefined {
         qualifier: new asn1js.IA5String({ value: text }).toBER(),
       });
     });
+    if (userNotice) {
+      // node-openssl-cert2 loops over anything with a length; only a list is the documented shape
+      if (!Array.isArray(userNotice)) throw new UnsupportedError(step, 'policy userNotice that is not a list');
+      for (const notice of userNotice) {
+        qualifiers.push(
+          new PolicyQualifierInfo({ policyQualifierId: id_qt_unotice, qualifier: userNoticeDER(notice) }),
+        );
+      }
+    }
     information.push(
       new PolicyInformation({ policyIdentifier, ...(qualifiers.length > 0 ? { policyQualifiers: qualifiers } : {}) }),
     );

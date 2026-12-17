@@ -66,6 +66,20 @@ The native signer reproduces these. The intended differences are in ADR 0002.
 - **Custom AIA URLs:** `"a, b"` gives two URIs, with the space trimmed.
 - **Refused options (0.7.45):** a `customOIDs` OID that isn't a dotted OID exactly as given (a leading space, a name, `$ENV::…`, a number); the OID of an extension set with its own option (keyUsage, subjectAltName, basicConstraints, crlDistributionPoints, certificatePolicies, extendedKeyUsage, authorityInfoAccess, tlsfeature); a key identifier, which every certificate gets; a `startdate` without an `enddate`; and an `enddate` that isn't after the `startdate` in whole seconds. The MS CES corpus case passes its template OID without the leading space the retired legacy CES sent (`' 1.3.6.1.4.1.311.21.7'`), which 0.7.45 refuses. Dates given as strings without a time zone are read as local time by node-openssl-cert2 and as UTC by the native signer (ADR 0002), so on a host that isn't on UTC the two can disagree on whether such an `enddate` is after the `startdate`; `Date` objects and strings with `Z` agree.
 - **Refused values (0.7.37):** a control character anywhere in the subject or extensions, and a `hash` with anything but letters, digits, `_` and `-` (so `'sha256 '`). `$`, `#`, quotes and backslashes are escaped in `openssl.cnf`, so they come out literally instead of expanding `$ENV::NAME` or cutting the value.
+- **Policy user notices (0.5.6):** the `policy userNotice …` cases.
+  - **Order:** each policy's CPS qualifiers come before its notices, whatever the key order, because node-openssl-cert2 writes those lines first and OpenSSL keeps the config's order.
+  - **organization:** an IA5String (`ia5org`) of the whole text, prefix or not.
+  - **explicitText:** a VisibleString. A `UTF8:` or `UTF8String:` prefix makes it a UTF8String, and `BMP:` or `BMPSTRING:` makes it a BMPString of the UTF-8 bytes (left to OpenSSL). Those prefixes and `VISIBLE:`/`VISIBLESTRING:` are cut off. Any other text before a colon is kept, including these prefixes in other letter case.
+  - **Bytes:** copied as they are, with no 200-character limit.
+  - **Empty values:** an empty notice is an empty SEQUENCE, and an organization without numbers gets an empty list.
+  - **Refused:** OpenSSL refuses an empty list of numbers. node-openssl-cert2 refuses numbers that aren't a list and a null or undefined notice, even on a policy it leaves out for having no identifier.
+  - **Left to OpenSSL by the native signer:**
+    - numbers without an organization (OpenSSL issues an invalid organization tag)
+    - BMP text
+    - a lone surrogate after `UTF8:`
+    - numbers that aren't safe integers (OpenSSL signs `0x10` and `2^53` but refuses `1.5` and `1e21`)
+    - values or notices of other types
+  - **Signing paths:** fallback cases must report an `UnsupportedError` step in shadow mode, not an unexpected error.
 
 ## Quirks found
 Quirks 1, 3 and 4 are fixed in the native signer (ADR 0002). Quirks 1 and 2 are also fixed in node-openssl-cert2 0.7.38, so the reference no longer differs on them.
