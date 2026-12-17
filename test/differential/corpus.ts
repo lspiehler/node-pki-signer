@@ -818,6 +818,23 @@ export const corpus: CorpusCase[] = [
         userNotice: [{ explicitText: 'UTF8:Société générale' }, { explicitText: 'VISIBLE:Relying party terms apply' }],
       },
     ],
+    // pkiaas's largest policy: 4 CPS and 4 notices of each kind it sends, 16 numbers up to 2^31-1
+    'userNotice the most pkiaas sends': [
+      {
+        policyIdentifier: '2.16.840.1.101.3.2.1.3.18',
+        CPS: [1, 2, 3, 4].map((n) => `https://cps.example.com/${n}`),
+        userNotice: [
+          { explicitText: 'UTF8:Société générale' },
+          {
+            organization: 'Example Org',
+            noticeNumbers: Array.from({ length: 16 }, (_, i) => (i === 15 ? 2 ** 31 - 1 : i)),
+          },
+          { explicitText: 'VISIBLE:Relying party terms apply', organization: 'Example Org', noticeNumbers: [0] },
+          { explicitText: 'UTF8:' + 'é'.repeat(200), organization: 'Example Org', noticeNumbers: [2 ** 31 - 1] },
+        ],
+      },
+      { policyIdentifier: '2.23.140.1.5.1.1', CPS: ['http://cps.example.com'] },
+    ],
     'userNotice organization and explicitText without noticeNumbers': [
       { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'Text', organization: 'Example Org' }] },
     ],
