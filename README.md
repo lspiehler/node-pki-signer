@@ -52,16 +52,32 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 ### Certificate policies
 
-`extensions.policies: [{policyIdentifier, CPS, userNotice}, …]` adds one PolicyInformation per entry with a `policyIdentifier`, as node-openssl-cert2 writes them. `CPS` is a URL or a list of URLs. `userNotice` is a list of `{explicitText, organization, noticeNumbers}` (RFC 5280 4.2.1.4), signed natively since 0.5.6. Each policy's CPS qualifiers come first, then its user notices, in the order given. Empty values are left out. The organization is an IA5String. `explicitText` is a VisibleString unless it starts with `UTF8:` or `UTF8String:`, which makes it a UTF8String (`VISIBLE:` and `VISIBLESTRING:` are also cut off). Values are copied byte for byte, as OpenSSL 3.5 does. That includes text longer than RFC 5280's 200 characters, which OpenSSL doesn't check either. An organization without `noticeNumbers` is issued with an empty list of numbers, as OpenSSL does.
+`extensions.policies: [{policyIdentifier, CPS, userNotice}, …]` adds one PolicyInformation per entry with a `policyIdentifier`, as node-openssl-cert2 writes them. `CPS` is a URL or a list of URLs. `userNotice` is a list of `{explicitText, organization, noticeNumbers}` (RFC 5280 4.2.1.4), signed natively since 0.5.6:
+
+- **Order:** each policy's CPS qualifiers come first, then its user notices in the order given, whatever the key order.
+- **Empty values:** an empty or missing `explicitText`, `organization` or `noticeNumbers` is left out. A notice with none of them is an empty UserNotice.
+- **organization:** an IA5String of the whole text.
+- **explicitText:** a VisibleString, unless the text before the first colon is `UTF8` or `UTF8String`, which makes it a UTF8String. That prefix is cut off, and so are `VISIBLE` and `VISIBLESTRING` (still a VisibleString). Any other text before a colon is kept, and so is a prefix in other letter case (e.g. `utf8:`).
+- **Bytes and length:** values are copied byte for byte, as OpenSSL 3.5 copies them, so non-ASCII text without a `UTF8:` prefix is UTF-8 bytes in a VisibleString. RFC 5280's limit of 200 characters isn't checked (OpenSSL doesn't check it either); callers should prefix and limit text themselves.
+- **noticeNumbers:** an organization without `noticeNumbers` is issued with an empty list of numbers, as OpenSSL does.
 
 ```js
 options.extensions = {
   policies: [{ policyIdentifier: '2.23.140.1.2.1', CPS: ['https://example.com/cps'],
-    userNotice: [{ explicitText: 'Relying party terms apply', organization: 'Example Org', noticeNumbers: [1] }] }],
+    userNotice: [{ explicitText: 'UTF8:Relying party terms apply', organization: 'Example Org', noticeNumbers: [1] }] }],
 };
 ```
 
-An empty `noticeNumbers` list, and one that isn't a list, is refused (`SignerError`, step `build extensions`), as OpenSSL and node-openssl-cert2 refuse them. These fall back to OpenSSL: `noticeNumbers` without an organization (OpenSSL 3.5 then issues an invalid organization encoding instead of refusing it); numbers that aren't safe integers (e.g. text such as `'0x10'`); `BMP:` text (OpenSSL copies UTF-8 bytes into a BMPString); values that aren't strings; and notices that aren't objects in a list.
+Refused (`SignerError`, step `build extensions`):
+- an empty `noticeNumbers` list (OpenSSL refuses it)
+- `noticeNumbers` that is set but isn't a list, and a `null` or `undefined` notice (node-openssl-cert2's config writer fails on them, also on a policy left out for having no identifier)
+
+Left to OpenSSL (`UnsupportedError`):
+- `noticeNumbers` without an organization: OpenSSL 3.5 then issues an invalid organization encoding instead of refusing it.
+- `BMP:` and `BMPSTRING:` text: OpenSSL copies UTF-8 bytes into a BMPString.
+- numbers that aren't safe integers: OpenSSL signs some, such as `'0x10'` or `2 ** 53`, and refuses others, such as `1.5` or `1e21`.
+- a lone surrogate after a `UTF8:` prefix. Elsewhere it is issued as U+FFFD, as node-openssl-cert2 writes it.
+- values that aren't strings, and notices or a `userNotice` of another shape.
 
 ### Empty subjects
 

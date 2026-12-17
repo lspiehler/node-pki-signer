@@ -415,27 +415,53 @@ describe('caSignCSR', () => {
     );
   });
 
-  test('refuses policy user notices OpenSSL refuses, naming the field, and leaves odd ones to OpenSSL', async () => {
-    const withNotice = (notice: unknown) =>
-      params({ extensions: { policies: [{ policyIdentifier: '1.2.3.4', userNotice: [notice] }] } });
-    for (const noticeNumbers of [[], '1,2']) {
-      await assert.rejects(caSignCSR(withNotice({ organization: 'O', noticeNumbers })), (err: unknown) => {
+  test('refuses policy user notices OpenSSL or node-openssl-cert2 refuses, naming the field', async () => {
+    const withPolicies = (policies: unknown[]) => params({ extensions: { policies } });
+    const refused = async (policies: unknown[], field: string) => {
+      await assert.rejects(caSignCSR(withPolicies(policies)), (err: unknown) => {
         assert.ok(failsAt('build extensions')(err), String(err));
         assert.ok(!(err instanceof UnsupportedError), 'a refusal, not a fallback');
-        assert.ok(String(err).includes('policy userNotice noticeNumbers'), String(err));
+        assert.ok(String(err).includes(field), String(err));
         return true;
       });
+    };
+    for (const notice of [
+      { organization: 'O', noticeNumbers: [] },
+      { organization: 'O', noticeNumbers: '1,2' },
+      { noticeNumbers: [] },
+      { noticeNumbers: '1,2' },
+    ]) {
+      await refused([{ policyIdentifier: '1.2.3.4', userNotice: [notice] }], 'policy userNotice noticeNumbers');
     }
-    // OpenSSL issues an invalid organization for numbers without one; the rest node-openssl-cert2 writes as text
+    await refused([{ policyIdentifier: '1.2.3.4', userNotice: [null] }], 'policy userNotice entries');
+    await refused([{ policyIdentifier: '1.2.3.4', userNotice: [undefined] }], 'policy userNotice entries');
+    // node-openssl-cert2 also writes the notices of a policy it leaves out for having no identifier
+    await refused([{ policyIdentifier: '', userNotice: [null] }], 'policy userNotice entries');
+    await refused([{ userNotice: [{ noticeNumbers: '1,2' }] }], 'policy userNotice noticeNumbers');
+  });
+
+  test('leaves policy user notices OpenSSL encodes oddly, or that are not the documented shape, to OpenSSL', async () => {
+    const withNotice = (userNotice: unknown) =>
+      params({ extensions: { policies: [{ policyIdentifier: '1.2.3.4', userNotice }] } });
+    // OpenSSL issues an invalid organization for numbers without one, and UTF-8 bytes in a BMPString; numbers that
+    // aren't safe integers and values that aren't strings, node-openssl-cert2 writes as text for OpenSSL to read
     for (const notice of [
       { noticeNumbers: [1] },
+      { organization: '', noticeNumbers: [1] },
       { organization: 'O', noticeNumbers: [1.5] },
       { organization: 'O', noticeNumbers: ['0x10'] },
+      { organization: 'O', noticeNumbers: [2 ** 53] },
       { explicitText: 'BMP:ab' },
+      { explicitText: 'BMPSTRING:ab' },
+      { explicitText: 'UTF8:a\uD800b' },
       { explicitText: 42 },
-      null,
+      { organization: 42, noticeNumbers: [1] },
+      'text',
     ]) {
-      await assert.rejects(caSignCSR(withNotice(notice)), failsAt('build extensions', UnsupportedError));
+      await assert.rejects(caSignCSR(withNotice([notice])), failsAt('build extensions', UnsupportedError));
+    }
+    for (const userNotice of ['abc', { explicitText: 'not a list' }]) {
+      await assert.rejects(caSignCSR(withNotice(userNotice)), failsAt('build extensions', UnsupportedError));
     }
   });
 });

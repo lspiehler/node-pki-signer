@@ -778,6 +778,69 @@ export const corpus: CorpusCase[] = [
         userNotice: [{ organization: 'Example Org', noticeNumbers: [-1, 0, 128, -129, 2 ** 53 - 1] }],
       },
     ],
+    'userNotice explicitText prefixes in other cases': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [
+          { explicitText: 'UTF8STRING:x' },
+          { explicitText: 'VisibleString:x' },
+          { explicitText: 'BMPString:x' },
+          { explicitText: 'Utf8:x' },
+        ],
+      },
+    ],
+    'userNotice explicitText after a prefix': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [
+          { explicitText: 'VISIBLE:Café' },
+          { explicitText: 'VISIBLE:' },
+          { explicitText: 'VISIBLESTRING:' },
+          { explicitText: 'UTF8:a:b' },
+          { explicitText: 'UTF8:emoji 😊' },
+        ],
+      },
+    ],
+    // what pkiaas sends: always a prefix, with and without a noticeRef
+    'userNotice prefixed explicitText with a noticeRef': [
+      {
+        policyIdentifier: '2.16.840.1.101.3.2.1.3.18',
+        CPS: ['https://cps.example.com'],
+        userNotice: [
+          { explicitText: 'UTF8:Société générale – conditions', organization: 'Example Org', noticeNumbers: [1, 2] },
+          { explicitText: 'VISIBLE:Relying party terms apply', organization: 'Example Org', noticeNumbers: [3] },
+        ],
+      },
+    ],
+    'userNotice prefixed explicitText without a noticeRef': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [{ explicitText: 'UTF8:Société générale' }, { explicitText: 'VISIBLE:Relying party terms apply' }],
+      },
+    ],
+    'userNotice organization and explicitText without noticeNumbers': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'Text', organization: 'Example Org' }] },
+    ],
+    // the organization is an IA5String of the whole text, whatever its prefix
+    'userNotice organization with a prefix': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'UTF8:Org', noticeNumbers: [1] }] },
+    ],
+    'userNotice organization with a lone surrogate': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'a\uD800b', noticeNumbers: [1] }] },
+    ],
+    // node-openssl-cert2 writes CPS first whatever the key order
+    'userNotice before CPS in the policy': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'T' }], CPS: ['https://cps.example.com'] },
+    ],
+    'userNotice noticeNumbers at DER boundaries': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [{ organization: 'O', noticeNumbers: [-128, 127, 255, 256, 2 ** 31 - 1, -(2 ** 53 - 1)] }],
+      },
+    ],
+    'userNotice trailing backslashes': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'abc\\', organization: 'o\\', noticeNumbers: [1] }] },
+    ],
     // refused by OpenSSL or node-openssl-cert2
     'userNotice noticeNumbers empty': [
       { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: [] }] },
@@ -795,6 +858,17 @@ export const corpus: CorpusCase[] = [
       { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: [1e21] }] },
     ],
     'userNotice null notice': [{ policyIdentifier: '1.2.3.4', userNotice: [null] }],
+    'userNotice undefined notice': [{ policyIdentifier: '1.2.3.4', userNotice: [undefined] }],
+    'userNotice control character': [{ policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'a\nb' }] }],
+    // node-openssl-cert2 writes the notices of a policy it leaves out, and refuses when that throws
+    'userNotice null notice on a policy without an identifier': [
+      { policyIdentifier: '', userNotice: [null] },
+      { policyIdentifier: '1.2.3.4' },
+    ],
+    'userNotice noticeNumbers a string on a policy without an identifier': [
+      { userNotice: [{ organization: 'O', noticeNumbers: '1,2' }] },
+      { policyIdentifier: '1.2.3.4' },
+    ],
     // left to OpenSSL
     'userNotice noticeNumbers without an organization': [
       { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'T', noticeNumbers: [1] }] },
@@ -803,6 +877,18 @@ export const corpus: CorpusCase[] = [
       { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: ['0x10'] }] },
     ],
     'userNotice BMP explicitText': [{ policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'BMP:ab' }] }],
+    'userNotice BMPSTRING explicitText': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'BMPSTRING:ab' }] },
+    ],
+    // OpenSSL signs 9007199254740992, past what a JavaScript number holds exactly
+    'userNotice noticeNumbers 2^53': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: [2 ** 53] }] },
+    ],
+    'userNotice empty organization with noticeNumbers': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: '', noticeNumbers: [1] }] },
+    ],
+    // node-openssl-cert2 writes an empty notice for each character
+    'userNotice a string': [{ policyIdentifier: '1.2.3.4', userNotice: 'abc' }],
     'userNotice explicitText a number': [{ policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 42 }] }],
     'userNotice organization a number': [
       { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 42, noticeNumbers: [1] }] },

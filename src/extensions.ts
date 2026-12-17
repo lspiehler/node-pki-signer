@@ -221,8 +221,9 @@ function explicitText(text: string): asn1js.BaseBlock {
 // into a notice section for OpenSSL: empty values are left out, and the organization is an IA5String (ia5org). OpenSSL
 // refuses an empty list of numbers, but takes an organization without numbers and issues an empty list.
 function userNoticeDER(notice: unknown): ArrayBuffer {
-  if (!notice || typeof notice !== 'object')
+  if (!notice || typeof notice !== 'object') {
     throw new UnsupportedError(step, 'policy userNotice that is not an object');
+  }
   const { explicitText: text, organization, noticeNumbers } = notice as Record<string, unknown>;
   const numbers = noticeNumbers ? list(noticeNumbers, 'policy userNotice noticeNumbers') : [];
   if (noticeNumbers && numbers.length === 0) {
@@ -232,7 +233,8 @@ function userNoticeDER(notice: unknown): ArrayBuffer {
   if (organization) {
     // node-openssl-cert2 writes any value as text
     if (typeof organization !== 'string') throw new UnsupportedError(step, 'policy userNotice organization');
-    const integers = numbers.map((n) => {
+    // Array.from, not map: a hole in the list is a value to check, not one to skip
+    const integers = Array.from(numbers, (n) => {
       // OpenSSL reads strings such as 0x10 as numbers, and JavaScript writes 1e21 as 1e+21
       if (!Number.isSafeInteger(n)) throw new UnsupportedError(step, `policy userNotice noticeNumbers ${String(n)}`);
       return asn1js.Integer.fromBigInt(BigInt(n as number));
@@ -253,10 +255,26 @@ function userNoticeDER(notice: unknown): ArrayBuffer {
   return new asn1js.Sequence({ value: fields }).toBER();
 }
 
+// node-openssl-cert2 writes the notice sections of every policy, also of one it leaves out for having no identifier,
+// and refuses the request where writing them throws: a missing notice, or noticeNumbers it can't join
+function refuseUnwritableNotices(userNotice: unknown): void {
+  if (!Array.isArray(userNotice)) return;
+  for (const notice of userNotice) {
+    if (notice === null || notice === undefined) {
+      throw new SignerError(step, 'policy userNotice entries must be objects');
+    }
+    const { noticeNumbers } = notice as Record<string, unknown>;
+    if (noticeNumbers && !Array.isArray(noticeNumbers)) {
+      throw new SignerError(step, 'policy userNotice noticeNumbers must be a list');
+    }
+  }
+}
+
 function policies(value: unknown): Extension | undefined {
   const information: PolicyInformation[] = [];
   for (const policy of list(value, 'policies')) {
     const { policyIdentifier, CPS, userNotice } = (policy ?? {}) as Record<string, unknown>;
+    refuseUnwritableNotices(userNotice);
     if (!policyIdentifier) continue;
     if (typeof policyIdentifier !== 'string' || !isOID(policyIdentifier)) {
       throw new UnsupportedError(step, `policy identifier ${JSON.stringify(policyIdentifier)}`);

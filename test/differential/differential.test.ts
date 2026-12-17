@@ -64,6 +64,10 @@ const referenceRejects = new Set<string>([
   'policy userNotice noticeNumbers 1.5',
   'policy userNotice noticeNumbers 1e21',
   'policy userNotice null notice',
+  'policy userNotice undefined notice',
+  'policy userNotice control character',
+  'policy userNotice null notice on a policy without an identifier',
+  'policy userNotice noticeNumbers a string on a policy without an identifier',
 ]);
 
 // cases the native signer leaves to OpenSSL (UnsupportedError): createSigner falls back and issues the
@@ -81,6 +85,10 @@ const fallsBack = new Set<string>([
   'policy userNotice noticeNumbers without an organization',
   'policy userNotice noticeNumbers as hex text',
   'policy userNotice BMP explicitText',
+  'policy userNotice BMPSTRING explicitText',
+  'policy userNotice noticeNumbers 2^53',
+  'policy userNotice empty organization with noticeNumbers',
+  'policy userNotice a string',
   'policy userNotice explicitText a number',
   'policy userNotice organization a number',
   'policy userNotice an object',
@@ -147,6 +155,8 @@ describe('differential: reference against candidate', { concurrency: availablePa
         }
         const shadow = await shadowCASignCSR(params, referencePEM);
         assert.equal(shadow.outcome, 'unsupported', JSON.stringify(shadow));
+        // an UnsupportedError naming its step, not an unexpected error that shadow mode also reports as unsupported
+        assert.notEqual(shadow.step, 'native signer', JSON.stringify(shadow));
         assert.equal(shadow.signature, 'valid', 'shadow signature');
         return;
       }
