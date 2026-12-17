@@ -56,6 +56,14 @@ const referenceRejects = new Set<string>([
   'SANs critical a string',
   'SANs critical a number',
   'SANs critical null',
+  // OpenSSL refuses an empty or unreadable list of notice numbers; node-openssl-cert2 can't join a string or read a
+  // null notice
+  'policy userNotice noticeNumbers empty',
+  'policy userNotice noticeNumbers empty without an organization',
+  'policy userNotice noticeNumbers a string',
+  'policy userNotice noticeNumbers 1.5',
+  'policy userNotice noticeNumbers 1e21',
+  'policy userNotice null notice',
 ]);
 
 // cases the native signer leaves to OpenSSL (UnsupportedError): createSigner falls back and issues the
@@ -68,6 +76,16 @@ const fallsBack = new Set<string>([
   'subject with a lone surrogate',
   // SANs.critical with a hash the native signer leaves to OpenSSL
   'SANs critical true, falls back (hash SHA256)',
+  // policy user notices OpenSSL encodes oddly (an invalid organization tag, UTF-8 bytes in a BMPString) or that
+  // node-openssl-cert2 writes as text or loops over although they aren't the documented shape
+  'policy userNotice noticeNumbers without an organization',
+  'policy userNotice noticeNumbers as hex text',
+  'policy userNotice BMP explicitText',
+  'policy userNotice explicitText a number',
+  'policy userNotice organization a number',
+  'policy userNotice an object',
+  'policy userNotice a string notice',
+  'policy userNotice UTF8 explicitText with a lone surrogate',
 ]);
 
 // ADR 0005: CSRs with a version other than v1, which the reference refuses and the candidate signs

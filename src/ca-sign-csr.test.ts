@@ -414,6 +414,30 @@ describe('caSignCSR', () => {
       failsAt('build extensions'),
     );
   });
+
+  test('refuses policy user notices OpenSSL refuses, naming the field, and leaves odd ones to OpenSSL', async () => {
+    const withNotice = (notice: unknown) =>
+      params({ extensions: { policies: [{ policyIdentifier: '1.2.3.4', userNotice: [notice] }] } });
+    for (const noticeNumbers of [[], '1,2']) {
+      await assert.rejects(caSignCSR(withNotice({ organization: 'O', noticeNumbers })), (err: unknown) => {
+        assert.ok(failsAt('build extensions')(err), String(err));
+        assert.ok(!(err instanceof UnsupportedError), 'a refusal, not a fallback');
+        assert.ok(String(err).includes('policy userNotice noticeNumbers'), String(err));
+        return true;
+      });
+    }
+    // OpenSSL issues an invalid organization for numbers without one; the rest node-openssl-cert2 writes as text
+    for (const notice of [
+      { noticeNumbers: [1] },
+      { organization: 'O', noticeNumbers: [1.5] },
+      { organization: 'O', noticeNumbers: ['0x10'] },
+      { explicitText: 'BMP:ab' },
+      { explicitText: 42 },
+      null,
+    ]) {
+      await assert.rejects(caSignCSR(withNotice(notice)), failsAt('build extensions', UnsupportedError));
+    }
+  });
 });
 
 describe('verifyCSR', () => {

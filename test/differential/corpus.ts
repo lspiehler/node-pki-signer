@@ -703,6 +703,118 @@ export const corpus: CorpusCase[] = [
     'customOID tlsfeature': (o) =>
       (o.extensions = { ...o.extensions, customOIDs: [{ OID: '1.3.6.1.5.5.7.1.24', value: 'DER:30:03:02:01:05' }] }),
   } satisfies Record<string, (o: SignOptions) => unknown>).map(([name, adjust]) => corpusCase({ name, adjust })),
+  // policy user notices (RFC 5280 4.2.1.4) as node-openssl-cert2 writes them: policies[i].userNotice is a list of
+  // {explicitText, organization, noticeNumbers}; each policy's CPS qualifiers come before its notices
+  ...Object.entries({
+    'userNotice every field, after two CPS': [
+      {
+        policyIdentifier: '2.23.140.1.2.1',
+        CPS: ['https://cps.example.com/a', 'https://cps.example.com/b'],
+        userNotice: [
+          { explicitText: 'Relying party terms apply', organization: 'Example Org', noticeNumbers: [1, 2, 3] },
+        ],
+      },
+    ],
+    'userNotice two notices on two policies': [
+      { policyIdentifier: '2.16.840.1.101.3.2.1.3.18', userNotice: [{ explicitText: 'One' }, { explicitText: 'Two' }] },
+      {
+        policyIdentifier: '2.16.840.1.101.3.2.1.3.19',
+        CPS: 'https://cps.example.com',
+        userNotice: [{ organization: 'Example Org', noticeNumbers: [7] }],
+      },
+    ],
+    'userNotice explicitText only': [{ policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'Text only' }] }],
+    'userNotice organization without noticeNumbers': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'Example Org' }] },
+    ],
+    'userNotice empty notice': [{ policyIdentifier: '1.2.3.4', userNotice: [{}] }],
+    'userNotice empty values': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: '', organization: '', noticeNumbers: null }] },
+    ],
+    'userNotice empty list': [{ policyIdentifier: '1.2.3.4', userNotice: [] }],
+    'userNotice on a policy without an identifier': [
+      { policyIdentifier: '', userNotice: [{ explicitText: 'skipped' }] },
+      { policyIdentifier: '1.2.3.4' },
+    ],
+    // RFC 5280 asks for at most 200 characters; OpenSSL 3.5 doesn't check
+    'userNotice explicitText of 300 characters': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'x'.repeat(300) }] },
+    ],
+    'userNotice explicitText UTF-8 without a prefix': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [{ explicitText: 'Café ü', organization: 'Société', noticeNumbers: [1] }],
+      },
+    ],
+    'userNotice explicitText prefixes': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [
+          { explicitText: 'UTF8:Café' },
+          { explicitText: 'UTF8String:Café' },
+          { explicitText: 'VISIBLE:plain' },
+          { explicitText: 'VISIBLESTRING:plain' },
+          { explicitText: 'utf8:lowercase is not a prefix' },
+          { explicitText: 'Note: see https://example.com' },
+          { explicitText: ':leading colon' },
+          { explicitText: 'UTF8:' },
+        ],
+      },
+    ],
+    'userNotice escaped characters and spaces': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [
+          { explicitText: `  $ENV::HOME "q" 'a' #c \\b \${x}  `, organization: ` $HOME "o" # `, noticeNumbers: [1] },
+        ],
+      },
+    ],
+    'userNotice explicitText with a lone surrogate': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'a\uD800b' }] },
+    ],
+    'userNotice noticeNumbers negative, zero and large': [
+      {
+        policyIdentifier: '1.2.3.4',
+        userNotice: [{ organization: 'Example Org', noticeNumbers: [-1, 0, 128, -129, 2 ** 53 - 1] }],
+      },
+    ],
+    // refused by OpenSSL or node-openssl-cert2
+    'userNotice noticeNumbers empty': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: [] }] },
+    ],
+    'userNotice noticeNumbers empty without an organization': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ noticeNumbers: [] }] },
+    ],
+    'userNotice noticeNumbers a string': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: '1,2' }] },
+    ],
+    'userNotice noticeNumbers 1.5': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: [1.5] }] },
+    ],
+    'userNotice noticeNumbers 1e21': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: [1e21] }] },
+    ],
+    'userNotice null notice': [{ policyIdentifier: '1.2.3.4', userNotice: [null] }],
+    // left to OpenSSL
+    'userNotice noticeNumbers without an organization': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'T', noticeNumbers: [1] }] },
+    ],
+    'userNotice noticeNumbers as hex text': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 'O', noticeNumbers: ['0x10'] }] },
+    ],
+    'userNotice BMP explicitText': [{ policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'BMP:ab' }] }],
+    'userNotice explicitText a number': [{ policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 42 }] }],
+    'userNotice organization a number': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ organization: 42, noticeNumbers: [1] }] },
+    ],
+    'userNotice an object': [{ policyIdentifier: '1.2.3.4', userNotice: { explicitText: 'not a list' } }],
+    'userNotice a string notice': [{ policyIdentifier: '1.2.3.4', userNotice: ['text'] }],
+    'userNotice UTF8 explicitText with a lone surrogate': [
+      { policyIdentifier: '1.2.3.4', userNotice: [{ explicitText: 'UTF8:a\uD800b' }] },
+    ],
+  }).map(([name, policies]) =>
+    corpusCase({ name: `policy ${name}`, adjust: (o) => (o.extensions = { ...o.extensions, policies }) }),
+  ),
   corpusCase({
     name: 'CSR subject CN first, without a subject',
     csr: { subject: '/CN=www.example.com/O=Example Org/C=US' },

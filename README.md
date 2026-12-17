@@ -50,6 +50,19 @@ A refusal of the request itself (`SignerError`: wrong passphrase or PIN, a token
 
 `extensions.SANs.permanentIdentifier: ['<value>', …]` adds each value as an RFC 4043 permanent identifier: an otherName `1.3.6.1.5.5.7.8.3` whose value is `SEQUENCE { identifierValue UTF8String }` with the assigner left out (device enrollment uses the device's serial number). Values are trimmed and encoded as UTF-8 once, as node-openssl-cert2 writes them (since 0.7.41), unlike `msUPN` otherNames, which keep OpenSSL's re-encoding. An empty value is refused. Like every SAN type, they come in the order of the `SANs` keys (since 0.4.3).
 
+### Certificate policies
+
+`extensions.policies: [{policyIdentifier, CPS, userNotice}, …]` adds one PolicyInformation per entry with a `policyIdentifier`, as node-openssl-cert2 writes them. `CPS` is a URL or a list of URLs. `userNotice` is a list of `{explicitText, organization, noticeNumbers}` (RFC 5280 4.2.1.4), signed natively since 0.5.6. Each policy's CPS qualifiers come first, then its user notices, in the order given. Empty values are left out. The organization is an IA5String. `explicitText` is a VisibleString unless it starts with `UTF8:` or `UTF8String:`, which makes it a UTF8String (`VISIBLE:` and `VISIBLESTRING:` are also cut off). Values are copied byte for byte, as OpenSSL 3.5 does. That includes text longer than RFC 5280's 200 characters, which OpenSSL doesn't check either. An organization without `noticeNumbers` is issued with an empty list of numbers, as OpenSSL does.
+
+```js
+options.extensions = {
+  policies: [{ policyIdentifier: '2.23.140.1.2.1', CPS: ['https://example.com/cps'],
+    userNotice: [{ explicitText: 'Relying party terms apply', organization: 'Example Org', noticeNumbers: [1] }] }],
+};
+```
+
+An empty `noticeNumbers` list, and one that isn't a list, is refused (`SignerError`, step `build extensions`), as OpenSSL and node-openssl-cert2 refuse them. These fall back to OpenSSL: `noticeNumbers` without an organization (OpenSSL 3.5 then issues an invalid organization encoding instead of refusing it); numbers that aren't safe integers (e.g. text such as `'0x10'`); `BMP:` text (OpenSSL copies UTF-8 bytes into a BMPString); values that aren't strings; and notices that aren't objects in a list.
+
 ### Empty subjects
 
 With an empty subject (`subject` null, false, `[]` or `{}`, values that are all empty, or no `subject` option and a CSR without a subject or whose subject has only attributes outside the signing policy, without `preserveDN`), the subjectAltName extension is marked critical, as RFC 5280 4.2.1.6 requires (since 0.5.1). Certificates with a subject keep it non-critical. node-openssl-cert2 does the same since 0.7.43, so requests that fall back get the same flag. Shadow mode still reports `differ` in `extension 2.5.29.17` for certificates issued by node-openssl-cert2 0.7.42 or older, and for templates with nested subject arrays, whose subject only the native signer issues in full (ADR 0002, ADR 0004).
